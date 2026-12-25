@@ -89,7 +89,7 @@ class UpdateTest(test_server.ServerTest):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
         signers.write_text('release namespaces="mosquescreen" ' + " ".join(Path(f"{key}.pub").read_text().split()[:2]) + "\n")
 
-    def release(self, version, claimed=None, key=None, link=False):
+    def release(self, version, claimed=None, key=None, link=False, escape=False):
         """Baut ein Release. claimed ist die Version im Manifest."""
         folder = self.dist / f"v{version}"
         folder.mkdir()
@@ -102,6 +102,8 @@ class UpdateTest(test_server.ServerTest):
                 (work / "boese").symlink_to("/etc/passwd")
             with tarfile.open(archive, "w:gz") as tar:
                 tar.add(work, ".")
+                if escape:
+                    tar.add(work / "app.js", "../ausbruch.js")
         digest = subprocess.run(["sha256sum", str(archive)], capture_output=True, text=True, check=True).stdout.split()[0]
         manifest = folder / "manifest.json"
         manifest.write_text(json.dumps({"version": claimed or version, "sha256": digest}))
@@ -184,7 +186,8 @@ class UpdateTest(test_server.ServerTest):
         self.release("2.0.1").write_bytes(b"manipuliert")
         self.release("2.0.2", claimed="1.0.1")
         self.release("2.0.3", link=True)
-        for version, reason in (("2.0.0", "Signatur"), ("2.0.1", "Prüfsumme"), ("2.0.2", "passt nicht"), ("2.0.3", "unerlaubte"), ("2.0.4", "Download")):
+        self.release("2.0.5", escape=True)
+        for version, reason in (("2.0.0", "Signatur"), ("2.0.1", "Prüfsumme"), ("2.0.2", "passt nicht"), ("2.0.3", "unerlaubte"), ("2.0.5", "unerlaubte"), ("2.0.4", "Download")):
             with self.subTest(version):
                 self.allow(version)
                 device = self.tick()

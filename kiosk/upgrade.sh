@@ -88,7 +88,6 @@ check() {
   info "Server: ${api}"
   info "Moschee (Client-ID): ${client}"
 
-  python3 -c 'import tarfile; tarfile.data_filter' 2>/dev/null || die "Python ist zu alt für das Fernupdate. Bitte zuerst Raspberry Pi OS aktualisieren."
   answer="$(curl -fsS --max-time 20 "${api%/}/api/version/${client}")" || die "Der Server kennt diese Moschee nicht oder ist nicht erreichbar."
   [[ "$answer" == *'"time"'* ]] || die "Der Server läuft noch mit der alten Version. Bitte zuerst den Server aktualisieren."
 

@@ -18,7 +18,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 DEFAULTS = {
     "root": "/opt/mosque",
@@ -140,9 +140,7 @@ class Updater:
             file.write(archive)
             file.seek(0)
             with tarfile.open(fileobj=file, mode="r:gz") as tar:
-                if any(not (member.isfile() or member.isdir()) for member in tar):
-                    raise UpdateError("Die Update-Datei enthält unerlaubte Einträge.")
-                tar.extractall(temp, filter="data")
+                self.extract(tar, temp)
         if missing := [name for name in KEEP_FILES if not (temp / name).is_file()]:
             raise UpdateError("In der Update-Datei fehlt: " + ", ".join(missing))
         # Einstellungen dieses Geräts übernehmen. Die neue assetVersion lässt das Display neu laden.
@@ -151,6 +149,20 @@ class Updater:
         os.rename(temp, target)
         os.sync()
         return target
+
+    @staticmethod
+    def extract(tar, target):
+        """Entpackt nur normale Dateien und Ordner innerhalb des Ziels, ohne fremde Rechte zu übernehmen."""
+        for member in tar:
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts or not (member.isfile() or member.isdir()):
+                raise UpdateError("Die Update-Datei enthält unerlaubte Einträge.")
+            if member.isdir():
+                (target / path).mkdir(parents=True, exist_ok=True)
+            else:
+                (target / path).parent.mkdir(parents=True, exist_ok=True)
+                with tar.extractfile(member) as source, open(target / path, "xb") as out:
+                    shutil.copyfileobj(source, out)
 
     # --- Umschalten und Kontrolle
 
