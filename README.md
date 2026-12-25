@@ -45,13 +45,16 @@ sudo docker compose up -d --build
 ### Server aktualisieren
 
 ```bash
+sudo bash server/upgrade.sh --check          # nur prüfen, ändert nichts
 sudo bash server/upgrade.sh                  # findet den Ordner selbst
 sudo bash server/upgrade.sh /pfad/zum/ordner
 ```
 
 Das Skript holt `main`, prüft die neue Version mit einer Kopie der Datenbank und schaltet erst danach um. Ports, Netzwerke, Einstellungen und eigene Dienste bleiben erhalten. Startet die neue Version nicht, läuft danach wieder die alte. Es funktioniert auch für Installationen aus der Zeit vor diesem Repo.
 
-Die Sicherung liegt neben dem Ordner als `<ordner>.backup-<Zeitstempel>` und enthält Zugangsdaten.
+Es erkennt selbst, ob der Server mit nginx und PHP-FPM oder mit Docker läuft. Mit nginx richtet es auch den Aktualisierungsjob ein (`mosquescreen-refresh.timer`).
+
+Die Sicherung enthält Zugangsdaten. Sie liegt mit nginx unter `/var/backups/mosquescreen-<Zeitstempel>`, mit Docker neben dem Ordner als `<ordner>.backup-<Zeitstempel>`.
 
 ### Ohne Docker
 

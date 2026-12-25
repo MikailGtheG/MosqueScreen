@@ -6,8 +6,13 @@ require_once __DIR__ . '/../lib.php';
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/';
 
-// Eingebauter PHP-Server (php -S): vorhandene statische Dateien (CSS/JS des Panels) direkt ausliefern.
-if (PHP_SAPI === 'cli-server' && preg_match('/\.(css|js|png|svg|ico)$/', $path) && is_file(__DIR__ . $path)) return false;
+// CSS und JS liefert normalerweise der Webserver aus. Leitet er alles hierher, übernimmt das PHP.
+if (preg_match('#^(?:/[\w-]+)+\.(css|js)$#D', $path, $m) && is_file(__DIR__ . $path)) {
+    header('Content-Type: ' . ['css'=>'text/css', 'js'=>'text/javascript'][$m[1]] . '; charset=utf-8');
+    header('Cache-Control: no-cache');
+    readfile(__DIR__ . $path);
+    exit;
+}
 
 $path = rtrim($path, '/') ?: '/';
 $pages = ['/admin'=>'admin/index.html', '/panel'=>'panel/index.html', '/panel/theme'=>'panel/theme.html'];

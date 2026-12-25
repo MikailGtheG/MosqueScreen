@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Bringt einen MosqueScreen-Server unter Docker auf den Stand von main.
+# Bringt einen MosqueScreen-Server auf den Stand von main, mit nginx und PHP-FPM oder mit Docker.
 #
-#   sudo bash upgrade-server.sh                  Ordner automatisch finden
-#   sudo bash upgrade-server.sh /pfad/zum/ordner
+#   sudo bash upgrade-server.sh --check          nur prüfen, am Server ändert sich nichts
+#   sudo bash upgrade-server.sh                  aktualisieren
+#   sudo bash upgrade-server.sh /pfad/zum/ordner falls der Ordner nicht gefunden wird
 #
-# Datenbank, Ports, Netzwerke und Einstellungen bleiben erhalten. Die neue Version wird zuerst
-# mit einer Kopie der Datenbank geprüft. Klappt danach etwas nicht, kommt die alte zurück.
+# Datenbank und Einstellungen bleiben erhalten. Die neue Version wird zuerst mit einer Kopie
+# der Datenbank geprüft. Klappt danach etwas nicht, kommt die alte zurück.
 set -Eeuo pipefail
 
 BRANCH="${BRANCH:-main}"
@@ -19,6 +20,9 @@ BACKUP=""
 PROJECT=""
 OLD_IMAGE=""
 SWITCHED=0
+MODE=""
+NEW_DIR=""
+CHECK_ONLY="${CHECK_ONLY:-0}"
 
 info() { echo -e "\033[1;34m[INFO]\033[0m $*"; }
 ok() { echo -e "\033[1;32m[OK]\033[0m $*"; }
@@ -34,7 +38,7 @@ start_worker() {
   cp "${BASH_SOURCE[0]}" "$self"
   rm -f "$RESULT"
   (umask 077; : > "$LOG")
-  systemd-run --quiet --collect --unit=mosque-server-upgrade --setenv=HOME=/root --setenv=BRANCH="$BRANCH" --setenv=SOURCE_URL="$SOURCE_URL" --setenv=TARGET="$target" \
+  systemd-run --quiet --collect --unit=mosque-server-upgrade --setenv=HOME=/root --setenv=BRANCH="$BRANCH" --setenv=SOURCE_URL="$SOURCE_URL" --setenv=TARGET="$target" --setenv=CHECK_ONLY="$CHECK_ONLY" \
     /bin/bash -c "bash '$self' --worker >>'$LOG' 2>&1; echo \$? >'$RESULT'; rm -f '$self'" || { rm -f "$self"; die "Das Update läuft bereits oder lässt sich nicht starten."; }
   tail -n +1 -f "$LOG" &
   pid=$!
@@ -147,13 +151,16 @@ PY
 # Zählt Moscheen und Benutzer. Beim ersten Aufruf mit neuem Code läuft dabei die Umstellung der Datenbank.
 count_code='$d=new PDO("sqlite:".$argv[1]); echo $d->query("SELECT (SELECT COUNT(*) FROM clients)||\" Moscheen, \"||(SELECT COUNT(*) FROM users)||\" Benutzer\"")->fetchColumn();'
 
-prepare() {
+download() {
   info "Lade MosqueScreen (${BRANCH})..."
   curl -fsSL --max-time 120 "$SOURCE_URL" -o "$WORK/source.tar.gz" || die "Download von GitHub fehlgeschlagen."
   mkdir "$WORK/source"
   tar -xzf "$WORK/source.tar.gz" -C "$WORK/source" --strip-components=1
   [[ -f "$WORK/source/server/src/devices.php" ]] || die "In ${BRANCH} fehlt die neue Version. Bitte zuerst den Pull Request mergen."
+}
 
+prepare() {
+  download
   info "Baue die neue Version, der Server läuft solange weiter..."
   docker build -q -t "mosquescreen-check:${STAMP}" "$WORK/source/server" >/dev/null || die "Der Docker-Build ist fehlgeschlagen. Am laufenden Server wurde nichts geändert."
 
@@ -165,6 +172,15 @@ prepare() {
   "${run[@]}" php -r 'require "/app/server/lib.php"; db();' 2>/dev/null || die "Die Datenbank lässt sich nicht umstellen. Am laufenden Server wurde nichts geändert."
   [[ "$("${run[@]}" php -r "$count_code" /new/app.db)" == "$BEFORE" ]] || die "Die Prüfung hat andere Daten ergeben. Am laufenden Server wurde nichts geändert."
   ok "Prüfung bestanden: ${BEFORE}."
+}
+
+# Behält Server-URL, Moschee und Sprache des mitgelieferten Displays.
+keep_client_config() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+old, new = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
+json.dump(new | {k: v for k, v in old.items() if k != "assetVersion"}, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
 }
 
 switch() {
@@ -185,11 +201,7 @@ switch() {
   rm -rf "$DIR/server/data"
   cp -a "$BACKUP/server/data" "$DIR/server/data"
   if [[ -f "$BACKUP/client/config.json" ]]; then
-    python3 - "$BACKUP/client/config.json" "$DIR/client/config.json" <<'PY'
-import json, sys
-old, new = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
-json.dump(new | {k: v for k, v in old.items() if k != "assetVersion"}, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-PY
+    keep_client_config "$BACKUP/client/config.json" "$DIR/client/config.json"
   fi
   install -m 600 "$WORK/new.env" "$DIR/.env"
   rm -f "$DIR/docker-compose.override.yml" "$DIR/docker-compose.override.yaml" "$DIR/compose.override.yml" "$DIR/compose.override.yaml"
@@ -222,6 +234,216 @@ verify() {
   if [[ "$answer" -gt 0 ]]; then ok "Gebetszeiten für ${answer} Tage geladen."; else warn "Noch keine Gebetszeiten. Ist die Diyanet-Schnittstelle vom Server aus erreichbar?"; fi
 }
 
+# ---------------------------------------------------------------- nginx und PHP-FPM
+
+# Liest aus nginx, welcher Ordner unter welchem Namen ausgeliefert wird.
+native_find() {
+  local found
+  command -v nginx >/dev/null && nginx -T >"$WORK/nginx.conf" 2>/dev/null || die "Weder ein Docker-Container noch nginx mit MosqueScreen gefunden."
+  found="$(python3 - "$WORK/nginx.conf" "${TARGET:-}" <<'PY'
+import os, re, sys
+text = re.sub(r"(?m)^\s*#.*$", "", open(sys.argv[1], encoding="utf-8", errors="replace").read())
+target = os.path.realpath(sys.argv[2]) if sys.argv[2] else None
+sites = {}
+for start in re.finditer(r"\bserver\s*\{", text):
+    depth, end = 1, start.end()
+    while depth and end < len(text):
+        depth += {"{": 1, "}": -1}.get(text[end], 0)
+        end += 1
+    block = text[start.end():end]
+    for path in re.findall(r"(/[^\s;\"']*?)/server/public\b", block):
+        folder = os.path.realpath(path)
+        if not os.path.isfile(folder + "/server/lib.php") or (target and folder != target):
+            continue
+        names = [n for n in " ".join(re.findall(r"\bserver_name\s+([^;]+);", block)).split() if re.fullmatch(r"[A-Za-z0-9.-]+", n)]
+        scheme, port = "http", "80"
+        for listen in re.findall(r"\blisten\s+([^;]+);", block):
+            number = re.search(r"(\d+)(?:\s|$)", listen.split()[0].split(":")[-1])
+            port = number.group(1) if number else "80"
+            scheme = "https" if re.search(r"\bssl\b", listen) or port == "443" else "http"
+            if scheme == "https":
+                break
+        site = (names[0] if names else "localhost", scheme, port)
+        if folder not in sites or scheme == "https":
+            sites[folder] = site
+if len(sites) != 1:
+    sys.exit("In der nginx-Konfiguration steht " + ("kein MosqueScreen-Ordner (.../server/public)." if not sites else "mehr als ein MosqueScreen-Ordner: " + ", ".join(sites) + ". Gib den richtigen an."))
+folder, site = sites.popitem()
+print(folder, *site)
+PY
+)" || exit 1
+  read -r DIR SITE_NAME SITE_SCHEME SITE_PORT <<<"$found"
+  [[ -f "$DIR/server/data/app.db" ]] || die "Keine Datenbank unter ${DIR}/server/data/app.db."
+  DB_USER="$(stat -c %U "$DIR/server/data/app.db")"
+  FPM="$(systemctl list-units --type=service --state=running --plain --no-legend 'php*-fpm.service' | awk '{print $1}')"
+  [[ -n "$FPM" && "$(wc -w <<<"$FPM")" == 1 ]] || die "Es muss genau ein PHP-FPM-Dienst laufen, gefunden: ${FPM:-keiner}."
+  PHP="$(command -v "$(sed -E 's/^(php[0-9.]+)-fpm.*/\1/' <<<"$FPM")" || command -v php)" || die "Der PHP-Befehl fehlt: sudo apt install php-cli"
+  "$PHP" -r 'exit(PHP_VERSION_ID >= 80100 && extension_loaded("pdo_sqlite") ? 0 : 1);' || die "Gebraucht wird PHP ab 8.1 mit SQLite: sudo apt install php-sqlite3"
+  info "Ordner: ${DIR}, Adresse: ${SITE_SCHEME}://${SITE_NAME}, ${FPM}, Datenbank-Benutzer: ${DB_USER}"
+}
+
+# Fragt den Server über nginx auf diesem Rechner ab, unabhängig von DNS und Firewall.
+site() { curl -fsSk --max-time 20 --resolve "${SITE_NAME}:${SITE_PORT}:127.0.0.1" "${SITE_SCHEME}://${SITE_NAME}:${SITE_PORT}$1"; }
+as_db_user() { (cd / && runuser -u "$DB_USER" -- "$@"); }
+
+# Umgebungsvariablen aus nginx und PHP-FPM, damit der Aktualisierungsjob dieselben Werte nutzt.
+native_env() {
+  python3 - "$WORK/nginx.conf" "$WORK/server.env" "/etc/php/$(sed -E 's/^php([0-9.]+)-fpm.*/\1/' <<<"$FPM")/fpm/pool.d" <<'PY'
+import glob, re, sys
+keys = ("DB_PATH", "WEATHER_API_KEY", "WEATHER_CITY", "LOCATION_ID", "APP_TIMEZONE", "UPDATE_REPO")
+values = {}
+for name in glob.glob(sys.argv[3] + "/*.conf"):
+    for key, value in re.findall(r"(?m)^\s*env\[(\w+)\]\s*=\s*(.*?)\s*$", open(name, encoding="utf-8").read()):
+        values[key] = value
+for key, value in re.findall(r"\bfastcgi_param\s+(\w+)\s+([^;]+);", re.sub(r"(?m)^\s*#.*$", "", open(sys.argv[1], encoding="utf-8", errors="replace").read())):
+    values[key] = value.strip()
+values = {k: v.strip("\"'") for k, v in values.items() if k in keys and v.strip("\"'")}
+if "DB_PATH" in values:
+    sys.exit("DB_PATH ist in nginx oder PHP-FPM gesetzt. Dieses Skript kennt nur server/data/app.db.")
+quote = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+open(sys.argv[2], "w", encoding="utf-8").write("".join(f"{k}={quote(v)}\n" for k, v in values.items()))
+PY
+}
+
+native_prepare() {
+  native_env
+  SLUG="$(as_db_user "$PHP" -r '$d=new PDO("sqlite:".$argv[1]); echo $d->query("SELECT slug FROM clients WHERE is_active=1 LIMIT 1")->fetchColumn();' "$DIR/server/data/app.db")"
+  [[ -n "$SLUG" ]] || die "In der Datenbank gibt es keine aktive Moschee."
+  site "/api/version/${SLUG}" | grep '"version"' >/dev/null || die "Der laufende Server antwortet über ${SITE_SCHEME}://${SITE_NAME} nicht. So lässt sich das Update nicht prüfen."
+  download
+
+  info "Prüfe die neue Version mit einer Kopie der Datenbank..."
+  install -d -m 700 -o "$DB_USER" "$WORK/data"
+  copy_database "$WORK/data/app.db"
+  BEFORE="$(as_db_user "$PHP" -r "$count_code" "$WORK/data/app.db")"
+  as_db_user env DB_PATH="$WORK/data/app.db" "$PHP" -r 'require $argv[1]; db();' "$WORK/source/server/lib.php" || die "Die Datenbank lässt sich nicht umstellen. Am Server wurde nichts geändert."
+  [[ "$(as_db_user "$PHP" -r "$count_code" "$WORK/data/app.db")" == "$BEFORE" ]] || die "Die Prüfung hat andere Daten ergeben. Am Server wurde nichts geändert."
+  ok "Prüfung bestanden: ${BEFORE}."
+}
+
+copy_database() {
+  as_db_user "$PHP" -r '(new PDO("sqlite:".$argv[1]))->exec("VACUUM INTO ".(new PDO("sqlite::memory:"))->quote($argv[2]));' "$DIR/server/data/app.db" "$1"
+}
+
+native_switch() {
+  local item name new="${DIR}.neu-${STAMP}"
+  NEW_DIR="$new"
+  BACKUP="/var/backups/mosquescreen-${STAMP}"
+  info "Baue die neue Version neben der alten auf..."
+  cp -a "$DIR" "$new"
+  for item in "$WORK/source"/* "$WORK/source"/.[!.]*; do
+    name="$(basename "$item")"
+    [[ "$name" == .github || "$name" == server ]] && continue
+    rm -rf "${new:?}/${name}"
+    cp -a "$item" "$new/${name}"
+    chown -R --reference="$DIR/server/lib.php" "$new/${name}"
+  done
+  find "$new/server" -mindepth 1 -maxdepth 1 ! -name data -exec rm -rf {} +
+  for item in "$WORK/source/server"/*; do
+    name="$(basename "$item")"
+    [[ "$name" == data ]] && continue
+    cp -a "$item" "$new/server/${name}"
+    chown -R --reference="$DIR/server/lib.php" "$new/server/${name}"
+  done
+  chmod -R u+rwX,go+rX "$new/server/public" "$new/server/src" "$new/server/scripts" "$new/server/lib.php" "$new/server/config.php"
+  if [[ -f "$DIR/client/config.json" ]]; then keep_client_config "$DIR/client/config.json" "$new/client/config.json"; fi
+
+  info "Schalte um..."
+  mkdir -p /var/backups
+  SWITCHED=1
+  rm -f "$new/server/data/app.db"*
+  copy_database "$new/server/data/app.db"
+  chmod --reference="$DIR/server/data/app.db" "$new/server/data/app.db"
+  mv "$DIR" "$BACKUP"
+  mv "$new" "$DIR"
+  chmod 700 "$BACKUP"
+  systemctl reload "$FPM"
+}
+
+native_timer() {
+  local env_line=""
+  if [[ -s "$WORK/server.env" ]]; then
+    install -D -m 600 "$WORK/server.env" /etc/mosquescreen/server.env
+    env_line="EnvironmentFile=/etc/mosquescreen/server.env"
+  fi
+  cat >/etc/systemd/system/mosquescreen-refresh.service <<EOF
+[Unit]
+Description=MosqueScreen holt Gebetszeiten und Wetter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=${DB_USER}
+WorkingDirectory=${DIR}/server
+${env_line}
+ExecStart=${PHP} scripts/refresh_cache.php
+TimeoutStartSec=300
+EOF
+  cat >/etc/systemd/system/mosquescreen-refresh.timer <<EOF
+[Unit]
+Description=MosqueScreen holt alle 5 Minuten neue Daten
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now mosquescreen-refresh.timer >/dev/null 2>&1
+  systemctl start mosquescreen-refresh.service || warn "Die Daten ließen sich gerade nicht holen: journalctl -u mosquescreen-refresh"
+}
+
+native_verify() {
+  local answer="" days
+  info "Prüfe den laufenden Server..."
+  for _ in $(seq 15); do
+    answer="$(site "/api/version/${SLUG}" 2>/dev/null || true)"
+    [[ "$answer" == *'"time"'* ]] && break
+    sleep 1
+  done
+  [[ "$answer" == *'"time"'* ]] || die "Der neue Server antwortet nicht."
+  site /admin/ | grep '/admin/admin.js' >/dev/null || die "Die Verwaltung wird nicht ausgeliefert."
+  for file in /admin/admin.js /panel/panel.js /assets/ui.js /assets/ui.css; do
+    site "$file" | cmp -s - "$DIR/server/public$file" || die "nginx liefert ${file} nicht aus."
+  done
+  [[ "$(as_db_user "$PHP" -r "$count_code" "$DIR/server/data/app.db")" == "$BEFORE" ]] || die "Nach dem Umschalten fehlen Daten."
+  native_timer
+  days="$(site "/api/display/${SLUG}" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["schedule"]))')" || die "Die Anzeige-Daten sind fehlerhaft."
+  if [[ "$days" -gt 0 ]]; then ok "Gebetszeiten für ${days} Tage geladen."; else warn "Noch keine Gebetszeiten. Ist die Diyanet-Schnittstelle vom Server aus erreichbar?"; fi
+}
+
+native_restore() {
+  info "Stelle die vorherige Version wieder her..."
+  if [[ -d "$BACKUP" ]]; then
+    rm -rf "$DIR"
+    mv "$BACKUP" "$DIR"
+    chmod "$DIR_MODE" "$DIR"
+  fi
+  if [[ "$HAD_TIMER" == 0 ]]; then
+    systemctl disable --now mosquescreen-refresh.timer >/dev/null 2>&1
+    rm -f /etc/systemd/system/mosquescreen-refresh.*
+    systemctl daemon-reload
+  fi
+  systemctl reload "$FPM"
+  site "/api/version/${SLUG}" | grep '"version"' >/dev/null
+}
+
+native_worker() {
+  native_find
+  DIR_MODE="$(stat -c %a "$DIR")"
+  HAD_TIMER=0
+  [[ ! -f /etc/systemd/system/mosquescreen-refresh.timer ]] || HAD_TIMER=1
+  native_prepare
+  if [[ "$CHECK_ONLY" == 1 ]]; then ok "Alles bereit. Am Server wurde nichts geändert."; return; fi
+  native_switch
+  native_verify
+  ok "Der Server läuft mit der neuen Version."
+  echo "     Sicherung: ${BACKUP}  (enthält Zugangsdaten, nach ein paar Tagen löschen)"
+}
+
 restore() {
   info "Stelle die vorherige Version wieder her..."
   compose down >/dev/null 2>&1
@@ -239,25 +461,30 @@ finish() {
   trap - EXIT
   set +e
   if [[ "$code" -ne 0 && "$SWITCHED" == 1 ]]; then
-    if restore; then
+    if if [[ "$MODE" == native ]]; then native_restore; else restore; fi; then
       echo -e "\033[1;31m[FEHLER]\033[0m Das Update hat nicht geklappt. Der alte Server läuft wieder. Protokoll: ${LOG}"
     else
       echo -e "\033[1;31m[FEHLER]\033[0m Update und Wiederherstellung sind fehlgeschlagen. Sicherung: ${BACKUP}, Protokoll: ${LOG}"
     fi
   fi
-  docker rmi "mosquescreen-check:${STAMP}" "mosquescreen-old:${STAMP}" >/dev/null 2>&1
+  command -v docker >/dev/null && docker rmi "mosquescreen-check:${STAMP}" "mosquescreen-old:${STAMP}" >/dev/null 2>&1
+  [[ -z "$NEW_DIR" ]] || rm -rf "$NEW_DIR"
   [[ -z "$WORK" ]] || rm -rf "$WORK"
   exit "$code"
 }
 
 worker() {
   local container settings
-  command -v docker >/dev/null || die "Docker ist nicht installiert. Ohne Docker bitte nach README vorgehen."
-  docker compose version >/dev/null 2>&1 || die "Es fehlt das Docker-Compose-Plugin (docker compose)."
   command -v python3 >/dev/null || die "Python 3 fehlt."
   WORK="$(mktemp -d)"
   chmod 755 "$WORK"
   trap finish EXIT
+  if ! command -v docker >/dev/null || [[ -z "$(docker ps -aq --filter label=com.docker.compose.service=api 2>/dev/null)" ]]; then
+    MODE=native
+    native_worker
+    return
+  fi
+  docker compose version >/dev/null 2>&1 || die "Es fehlt das Docker-Compose-Plugin (docker compose)."
   find_directory
   DIR_MODE="$(stat -c %a "$DIR")"
   info "Ordner: ${DIR}"
@@ -274,6 +501,7 @@ worker() {
   settings="$(convert_settings)"
   info "$settings"
   prepare
+  if [[ "$CHECK_ONLY" == 1 ]]; then ok "Alles bereit. Am Server wurde nichts geändert."; return; fi
   switch
   verify
 
@@ -289,6 +517,7 @@ worker() {
 
 case "${1:-}" in
   --worker) worker ;;
-  -*) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  --check) CHECK_ONLY=1; start_worker "${2:-}" ;;
+  -*) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
   *) start_worker "${1:-}" ;;
 esac
