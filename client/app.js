@@ -359,12 +359,36 @@ async function refreshAll() {
   await loadDisplay();
 }
 
-setInterval(tick, 1000);
-tick();
-setTimeout(() => { toggleLang(); setInterval(toggleLang, 18_000); }, 18_000);
-window.addEventListener('load', updateTickerSpeed);
-loadConfig().then(refreshAll).then(reportAlive);
-setInterval(reportAlive, 30_000);
-setInterval(() => once('version', checkVersion), 10_000);
-setInterval(refreshAll, 5 * 60_000); // Wetter und Zeitplan
-setInterval(checkAssetVersion, 60_000);
+function startDisplay() {
+  setInterval(tick, 1000);
+  tick();
+  setTimeout(() => { toggleLang(); setInterval(toggleLang, 18_000); }, 18_000);
+  window.addEventListener('load', updateTickerSpeed);
+  loadConfig().then(refreshAll).then(reportAlive);
+  setInterval(reportAlive, 30_000);
+  setInterval(() => once('version', checkVersion), 10_000);
+  setInterval(refreshAll, 5 * 60_000); // Wetter und Zeitplan
+  setInterval(checkAssetVersion, 60_000);
+}
+
+// Nach einem Update kann der Browser noch die index.html der alten Version im Cache haben.
+// Dann einmal frisch laden. Hilft das nicht, die fehlenden Felder ergänzen, damit die Anzeige trotzdem läuft.
+async function replaceStalePage(missing) {
+  const key = 'mosque-stale-page:' + window.MOSQUE_ASSET_VERSION;
+  try {
+    if (sessionStorage.getItem(key) !== '1') {
+      sessionStorage.setItem(key, '1');
+      const res = await fetch(location.href, { cache: 'reload' });
+      if (res.ok) { location.reload(); return; }
+    }
+  } catch (_) {}
+  for (const id of missing) {
+    const el = document.createElement('div');
+    el.id = id; el.className = id; el.hidden = true;
+    document.body.append(el);
+  }
+  startDisplay();
+}
+
+const missing = ['offline-note', 'inactive-note'].filter(id => !$(id));
+if (missing.length) replaceStalePage(missing); else startDisplay();

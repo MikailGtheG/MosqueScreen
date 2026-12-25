@@ -175,6 +175,28 @@ class DisplayTest(unittest.TestCase):
         self.advance(clock(15, 1, 20))
         self.assertFalse(self.page.locator("#inactive-note").is_visible())
 
+    def test_cached_page_of_old_version(self):
+        for always_old in (False, True):
+            with self.subTest(always_old=always_old):
+                old = "".join(line for line in (CLIENT / "index.html").read_text(encoding="utf-8").splitlines(True) if "-note" not in line)
+                served = []
+
+                def page(route):
+                    served.append(1)
+                    if always_old or len(served) == 1:
+                        return route.fulfill(body=old, content_type="text/html")
+                    return route.continue_()
+
+                self.context = self.browser.new_context(timezone_id="Europe/Berlin")
+                self.addCleanup(self.context.close)
+                self.page = self.context.new_page()
+                self.now, self.days, self.mode, self.version, self.requests = clock(15, 0), 30, "ok", "1", 0
+                self.page.route("http://localhost:8080/**", self.answer)
+                self.page.route(f"http://127.0.0.1:{self.web.server_port}/", page)
+                self.page.goto(f"http://127.0.0.1:{self.web.server_port}/")
+                self.page.wait_for_function("document.querySelectorAll('.prayer-card').length === 6")
+                self.assertLess(len(served), 5, "Endlosschleife beim Neuladen")
+
     def test_layout_fits_every_screen(self):
         for size in ((3840, 2160), (2560, 1440), (1920, 1080), (1366, 768)):
             with self.subTest(size):

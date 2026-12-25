@@ -418,7 +418,8 @@ sleep 2
 gsettings set org.gnome.Epiphany ask-for-default false >/dev/null 2>&1 || true
 
 log "Starte Epiphany NORMAL ohne Spezialparameter: \$BROWSER \$APP_URL"
-"\$BROWSER" "\$APP_URL" >> "\$LOG_FILE" 2>&1 &
+# Die wechselnde Adresse verhindert, dass eine alte Seite aus dem Browser-Cache kommt.
+"\$BROWSER" "\$APP_URL/?start=\$(date +%s)" >> "\$LOG_FILE" 2>&1 &
 BPID=\$!
 touch "\$STATE_DIR/browser-start"
 
