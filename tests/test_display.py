@@ -175,6 +175,23 @@ class DisplayTest(unittest.TestCase):
         self.advance(clock(15, 1, 20))
         self.assertFalse(self.page.locator("#inactive-note").is_visible())
 
+    def test_ticker_speed(self):
+        """Der Lauftext braucht auf jedem Bildschirm gleich lang, auch wenn das Layout verspätet lädt."""
+        durations = []
+        for size, delay in (((3840, 2160), 0), ((1920, 1080), 0), ((1366, 768), 0), ((1920, 1080), 1500)):
+            page = self.browser.new_page(viewport={"width": size[0], "height": size[1]})
+            self.addCleanup(page.close)
+            self.now, self.days, self.mode, self.version, self.requests = datetime.now(ZONE), 30, "ok", "1", 0
+            page.route("http://localhost:8080/**", self.answer)
+            if delay:
+                page.route("**/style.css*", lambda route: (page.wait_for_timeout(delay), route.continue_()))
+            page.goto(f"http://127.0.0.1:{self.web.server_port}/")
+            page.wait_for_timeout(1500 + 2 * delay)
+            durations.append(float(page.evaluate("getComputedStyle(document.querySelector('.ticker__track')).animationDuration")[:-1]))
+        self.assertGreater(durations[0], 20)
+        for duration in durations[1:]:
+            self.assertAlmostEqual(duration / durations[0], 1, delta=0.05)
+
     def test_cached_page_of_old_version(self):
         for always_old in (False, True):
             with self.subTest(always_old=always_old):

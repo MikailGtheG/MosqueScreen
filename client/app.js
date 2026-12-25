@@ -171,7 +171,6 @@ function render(data) {
   shownDay = null; shownNext = null;
   tick();
   applyLang(currentLang);
-  updateTickerSpeed();
 }
 
 // Datum und Uhrzeit in der Zeitzone der Moschee, unabhängig von der Einstellung des Pi.
@@ -316,10 +315,18 @@ function applyLang(lang) {
 }
 
 function toggleLang() { currentLang = currentLang === 'tr' ? 'de' : 'tr'; applyLang(currentLang); }
+// data-speed gilt für 4K (1rem = 16px) und wird wie das übrige Layout skaliert.
 function updateTickerSpeed() {
-  const ticker = document.querySelector('.ticker'); const track = ticker?.querySelector('.ticker__track'); if (!track) return;
-  const speed = Number(ticker.dataset.speed) || 60; const width = track.scrollWidth / 2; track.style.setProperty('--ticker-duration', `${Math.max(10, width / speed)}s`);
+  const item = $('ticker-1');
+  const width = item.offsetWidth;
+  if (!width) return;
+  const scale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+  const speed = (Number(item.closest('.ticker').dataset.speed) || 60) * scale;
+  item.parentElement.style.setProperty('--ticker-duration', `${Math.max(10, width / speed)}s`);
 }
+// Rechnet neu, sobald sich die Breite ändert, auch wenn das Layout erst nach dem Text geladen ist.
+new ResizeObserver(updateTickerSpeed).observe($('ticker-1'));
+
 async function checkAssetVersion() {
   try {
     const res = await fetch('config.json?cfg=' + Date.now(), { cache: 'no-store' });
@@ -363,7 +370,6 @@ function startDisplay() {
   setInterval(tick, 1000);
   tick();
   setTimeout(() => { toggleLang(); setInterval(toggleLang, 18_000); }, 18_000);
-  window.addEventListener('load', updateTickerSpeed);
   loadConfig().then(refreshAll).then(reportAlive);
   setInterval(reportAlive, 30_000);
   setInterval(() => once('version', checkVersion), 10_000);
