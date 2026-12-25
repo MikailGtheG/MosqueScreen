@@ -12,7 +12,10 @@ function db(): PDO {
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
     $pdo->exec('PRAGMA foreign_keys = ON');
-    init_schema($pdo);
+    // Atomar, damit mehrere PHP-Prozesse beim ersten Start nicht gleichzeitig migrieren.
+    $pdo->exec('BEGIN IMMEDIATE');
+    try { init_schema($pdo); $pdo->exec('COMMIT'); }
+    catch (Throwable $e) { $pdo->exec('ROLLBACK'); $pdo = null; throw $e; }
     return $pdo;
 }
 
@@ -200,10 +203,13 @@ function slugify(string $s): string {
     $s = trim((string)$s, '-');
     return $s ?: 'client-' . time();
 }
-function http_json(string $url, int $timeout = 10): ?array {
+function is_web_request(): bool { return PHP_SAPI !== 'cli'; }
+function http_json(string $url): ?array {
+    // Web-Anfragen dürfen nie lange auf Fremd-APIs warten, der Cronjob schon.
+    $timeout = is_web_request() ? 4 : 20;
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_TIMEOUT=>$timeout, CURLOPT_FOLLOWLOCATION=>true, CURLOPT_HTTPHEADER=>['Accept: application/json']]);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_TIMEOUT=>$timeout, CURLOPT_CONNECTTIMEOUT=>min($timeout, 5), CURLOPT_FOLLOWLOCATION=>true, CURLOPT_HTTPHEADER=>['Accept: application/json']]);
         $raw = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
         if ($raw === false || $code >= 400) return null;
     } else {
@@ -236,6 +242,35 @@ function cache_set(string $key, $value, ?string $expiresAt): void {
     $now = now_iso();
     $stmt = db()->prepare('INSERT INTO cache (cache_key,value,expires_at,created_at,updated_at) VALUES (:k,:v,:e,:n,:n) ON CONFLICT(cache_key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at, updated_at=excluded.updated_at');
     $stmt->execute([':k'=>$key, ':v'=>json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ':e'=>$expiresAt, ':n'=>$now]);
+}
+
+/**
+ * Liefert Daten einer Fremd-API aus dem Cache und erneuert sie bei Bedarf.
+ * $fetch gibt [Daten, Ablaufzeit] oder null bei einem Fehler zurück.
+ *
+ * Normalerweise erneuert scripts/refresh_cache.php den Cache. Web-Anfragen fragen nur selbst nach,
+ * wenn Daten fehlen oder seit über 15 Minuten abgelaufen sind, und nach einem Fehler erst wieder nach 2 Minuten.
+ */
+function cached_source(string $key, callable $fetch): ?array {
+    $stmt = db()->prepare('SELECT value, expires_at FROM cache WHERE cache_key=:key');
+    $stmt->execute([':key'=>$key]);
+    $row = $stmt->fetch();
+    $stale = $row ? json_decode((string)$row['value'], true) : null;
+    if (!is_array($stale)) $stale = null;
+    if ($stale !== null) {
+        $expires = empty($row['expires_at']) ? PHP_INT_MAX : (int)strtotime($row['expires_at']);
+        if (is_web_request() && $expires !== PHP_INT_MAX) $expires += 900;
+        if ($expires >= time()) return $stale;
+    }
+    if (is_web_request() && cache_get('fail:' . $key)) return $stale;
+    $result = $fetch();
+    if ($result === null) {
+        cache_set('fail:' . $key, ['failed_at'=>now_iso()], (new DateTimeImmutable('+2 minutes'))->format(DateTimeInterface::ATOM));
+        return $stale;
+    }
+    cache_set($key, $result[0], $result[1]);
+    db()->prepare('DELETE FROM cache WHERE cache_key=:key')->execute([':key'=>'fail:' . $key]);
+    return $result[0];
 }
 
 function public_client_array(array $c): array {
@@ -379,47 +414,49 @@ function validate_client_payload(array $b, ?array $old = null): array {
 
 function prayer_batch_for_client(array $client): array {
     $loc = (int)$client['location_id'];
-    $key = 'prayer_batch:' . $loc;
-    $cached = cache_get($key);
-    if ($cached) return $cached;
-    $data = http_json(rtrim(PRAYERTIMES_API_URL, '/') . '/' . urlencode((string)$loc));
-    $rows = [];
-    if (is_array($data)) {
-        foreach ($data as $item) {
+    return cached_source('prayer_batch:' . $loc, function () use ($loc): ?array {
+        $data = http_json(rtrim(PRAYERTIMES_API_URL, '/') . '/' . urlencode((string)$loc));
+        $rows = [];
+        foreach ($data ?? [] as $item) {
             if (!is_array($item)) continue;
             $dt = DateTimeImmutable::createFromFormat('d.m.Y', (string)($item['MiladiTarihKisa'] ?? ''));
             if (!$dt) continue;
             $rows[$dt->format('Y-m-d')] = ['date'=>$dt->format('Y-m-d'), 'fajr'=>$item['Imsak']??'', 'sun'=>$item['Gunes']??'', 'dhuhr'=>$item['Ogle']??'', 'asr'=>$item['Ikindi']??'', 'maghrib'=>$item['Aksam']??'', 'isha'=>$item['Yatsi']??''];
         }
+        if (count($rows) < 5) return null;
+        return [$rows, (new DateTimeImmutable('+6 hours'))->format(DateTimeInterface::ATOM)];
+    }) ?? [];
+}
+/** Alle Tage ab heute mit Unix-Zeitstempeln, damit das Display ohne Server weiterrechnen kann. */
+function prayer_schedule_for_client(array $client): array {
+    $out = [];
+    foreach (prayer_batch_for_client($client) as $date => $row) {
+        if ($date < today()) continue;
+        $at = [];
+        foreach (['fajr','sun','dhuhr','asr','maghrib','isha'] as $key) {
+            $dt = DateTimeImmutable::createFromFormat('Y-m-d H:i', $date . ' ' . ($row[$key] ?? ''));
+            if ($dt) $at[$key] = $dt->getTimestamp();
+        }
+        $hijri = cache_get_stale('hijri:' . $date);
+        $out[] = $row + ['at'=>$at, 'hijri_tr'=>(string)($hijri['display'] ?? '')];
     }
-    if (count($rows) >= 5) {
-        cache_set($key, $rows, (new DateTimeImmutable('+6 hours'))->format(DateTimeInterface::ATOM));
-        return $rows;
-    }
-    return cache_get_stale($key) ?: [];
+    usort($out, fn($a, $b) => strcmp($a['date'], $b['date']));
+    return $out;
 }
 function prayer_for_date_client(array $client, string $date): ?array { $batch = prayer_batch_for_client($client); return $batch[$date] ?? null; }
 
-function get_hijri(): string {
-    $key = 'hijri:' . today();
-    $cached = cache_get($key);
-    if ($cached && isset($cached['display'])) return (string)$cached['display'];
-    $months = [1=>'Muharrem',2=>'Safer',3=>'Rebiülevvel',4=>'Rebiülahir',5=>'Cemaziyelevvel',6=>'Cemaziyelahir',7=>'Recep',8=>'Şaban',9=>'Ramazan',10=>'Şevval',11=>'Zilkade',12=>'Zilhicce'];
-    $data = http_json(HIJRI_API_URL . '?date=' . urlencode((new DateTimeImmutable('today'))->format('d-m-Y')));
-    $display = '';
-    if (isset($data['data']['hijri'])) {
-        $h = $data['data']['hijri'];
-        $day = (int)($h['day'] ?? 0); $month = (int)($h['month']['number'] ?? 0); $year = (string)($h['year'] ?? '');
-        if ($month === 9) { $day--; if ($day <= 0) { $day = 30; $month = 8; } }
-        $display = sprintf('%d %s %s Hicrî', $day, $months[$month] ?? '', $year);
-    } else {
-        $stale = cache_get_stale($key); $display = (string)($stale['display'] ?? '');
-    }
-    if ($display !== '') cache_set($key, ['display'=>$display], (new DateTimeImmutable('tomorrow'))->format(DateTimeInterface::ATOM));
-    return $display;
+function get_hijri(?string $date = null): string {
+    $day = new DateTimeImmutable($date ?? 'today');
+    $data = cached_source('hijri:' . $day->format('Y-m-d'), function () use ($day): ?array {
+        $months = [1=>'Muharrem',2=>'Safer',3=>'Rebiülevvel',4=>'Rebiülahir',5=>'Cemaziyelevvel',6=>'Cemaziyelahir',7=>'Recep',8=>'Şaban',9=>'Ramazan',10=>'Şevval',11=>'Zilkade',12=>'Zilhicce'];
+        $h = http_json(HIJRI_API_URL . '?date=' . urlencode($day->format('d-m-Y')))['data']['hijri'] ?? null;
+        if (!is_array($h)) return null;
+        $d = (int)($h['day'] ?? 0); $month = (int)($h['month']['number'] ?? 0); $year = (string)($h['year'] ?? '');
+        if ($month === 9) { $d--; if ($d <= 0) { $d = 30; $month = 8; } }
+        return [['display'=>sprintf('%d %s %s Hicrî', $d, $months[$month] ?? '', $year)], $day->modify('+1 day')->format(DateTimeInterface::ATOM)];
+    });
+    return (string)($data['display'] ?? '');
 }
-
-
 
 if (!function_exists('mb_strtolower')) {
     function mb_strtolower(string $string, ?string $encoding = null): string {
@@ -581,17 +618,12 @@ function get_weather_for_client(array $client): ?array {
     $city = trim((string)$client['weather_city']);
     $apiKey = trim((string)($client['weather_api_key'] ?: global_weather_api_key()));
     $key = 'weather:' . md5($city . '|' . $apiKey);
-    $cached = cache_get($key);
-    if ($cached) return enrich_weather_descriptions($cached);
-    if ($apiKey !== '') {
-        $url = WEATHER_API_URL . '?q=' . urlencode($city) . '&units=metric&lang=en&appid=' . urlencode($apiKey);
-        $data = http_json($url);
-        if ($data && isset($data['main']['temp'])) {
-            cache_set($key, $data, (new DateTimeImmutable('+30 minutes'))->format(DateTimeInterface::ATOM));
-            return enrich_weather_descriptions($data);
-        }
-    }
-    return enrich_weather_descriptions(cache_get_stale($key));
+    if ($apiKey === '') return enrich_weather_descriptions(cache_get_stale($key));
+    return enrich_weather_descriptions(cached_source($key, function () use ($city, $apiKey): ?array {
+        $data = http_json(WEATHER_API_URL . '?q=' . urlencode($city) . '&units=metric&lang=en&appid=' . urlencode($apiKey));
+        if (!isset($data['main']['temp'])) return null;
+        return [$data, (new DateTimeImmutable('+30 minutes'))->format(DateTimeInterface::ATOM)];
+    }));
 }
 
 function active_announcements_for_client(int $clientId): array {
@@ -628,6 +660,7 @@ function display_payload_for_client(array $client): array {
         'client'=>public_client_array($client),
         'date'=>['iso'=>today(), 'hijri_tr'=>get_hijri()],
         'prayer_times'=>$times,
+        'schedule'=>prayer_schedule_for_client($client),
         'next_prayer'=>next_prayer_client($client, $times),
         'weather'=>get_weather_for_client($client),
         'ticker_text'=>$client['ticker_text'] ?: $client['name'],

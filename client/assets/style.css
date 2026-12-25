@@ -980,3 +980,13 @@ body::before {
     font-size: 3.2rem;
     letter-spacing: 0.08em;
 }
+
+/* hidden muss auch bei Elementen mit display:flex wirken */
+[hidden] {
+    display: none !important;
+}
+
+.offline-note {
+    font-size: 1.6rem;
+    color: var(--color-accent-orange);
+}

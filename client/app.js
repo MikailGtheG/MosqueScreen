@@ -5,7 +5,10 @@ let currentLang = 'tr';
 let state = null;
 let initialVersion = null;
 let ASSET_VERSION = window.MOSQUE_ASSET_VERSION || null;
-let countdownTimer = null;
+let lastContact = 0;
+let shownDay = null;
+let shownNext = null;
+const busy = new Set();
 let currentThemeVersion = null;
 let lastThemeLoadOk = false;
 
@@ -107,42 +110,112 @@ async function loadServerTheme(force = false) {
   }
 }
 
+// Hängende Verbindungen nach 15 s abbrechen, sonst blockieren sie alle weiteren Anfragen.
 async function fetchJson(path) {
-  const res = await fetch(API_BASE.replace(/\/$/, '') + path, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`API ${res.status}`);
-  return res.json();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15_000);
+  try {
+    const res = await fetch(API_BASE.replace(/\/$/, '') + path, { cache: 'no-store', signal: ctrl.signal });
+    if (!res.ok) throw new Error(`API ${res.status}`);
+    return await res.json();
+  } finally { clearTimeout(timer); }
+}
+
+// Startet eine Aufgabe nur, wenn dieselbe nicht noch läuft.
+async function once(name, task) {
+  if (busy.has(name)) return;
+  busy.add(name);
+  try { await task(); } finally { busy.delete(name); }
 }
 
 async function loadDisplay() {
-  try {
-    const data = await fetchJson('/display/' + encodeURIComponent(CLIENT_ID));
-    state = data;
-    initialVersion ??= data.app?.version || '0';
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ saved_at: new Date().toISOString(), data }));
-    render(data, false);
-  } catch (err) {
-    const cached = localStorage.getItem(CACHE_KEY);
-    if (cached) render(JSON.parse(cached).data, true);
-    else render(null, true);
-  }
+  await once('display', async () => {
+    try {
+      const data = await fetchJson('/display/' + encodeURIComponent(CLIENT_ID));
+      state = data;
+      lastContact = Date.now();
+      initialVersion ??= data.app?.version || '0';
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify({ saved_at: new Date().toISOString(), data })); } catch (_) {}
+      render(data);
+    } catch (_) {
+      if (!state) restoreCache();
+    }
+  });
 }
 
-function render(data, offline) {
-  if (!data) return;
+function restoreCache() {
+  try {
+    const cached = JSON.parse(localStorage.getItem(CACHE_KEY));
+    if (!cached?.data) return;
+    state = cached.data;
+    lastContact = Date.parse(cached.saved_at) || 0;
+    render(state);
+  } catch (_) {}
+}
+
+function render(data) {
   renderDisplayTitles(data);
-  const greg = gregorianStrings(data.date?.iso);
-  const gregEl = document.querySelector('[data-i18n="gregorian"]');
-  gregEl.dataset.tr = greg.tr; gregEl.dataset.de = greg.de;
-  const hijriEl = document.querySelector('[data-i18n="hijri"]');
-  hijriEl.dataset.tr = data.date?.hijri_tr || ''; hijriEl.dataset.de = hijriDe(data.date?.hijri_tr || '');
-  renderPrayerTimes(data.prayer_times);
-  renderNextPrayer(data.next_prayer);
   renderWeather(data.weather);
   renderAnnouncement(data.announcement_text || '', data.announcement_active === true || Number(data.announcement_active) === 1);
-  const ticker = data.ticker_text || (offline ? 'Offline - zwischengespeicherte Daten werden angezeigt' : '');
+  const ticker = data.ticker_text || '';
   $('ticker-1').textContent = ticker; $('ticker-2').textContent = ticker;
+  shownDay = null; shownNext = null;
+  tick();
   applyLang(currentLang);
   updateTickerSpeed();
+}
+
+// Heutiges Datum in der Zeitzone der Moschee, unabhängig vom Stand der Serverdaten.
+function todayIso() {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: state?.app?.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+  catch (_) { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+}
+
+function renderDay(iso) {
+  const isServerDay = state.date?.iso === iso;
+  const row = state.schedule?.find(d => d.date === iso) || (isServerDay ? state.prayer_times : null);
+  const greg = gregorianStrings(iso);
+  const gregEl = document.querySelector('[data-i18n="gregorian"]');
+  gregEl.dataset.tr = greg.tr; gregEl.dataset.de = greg.de;
+  const hijri = (isServerDay && state.date?.hijri_tr) || row?.hijri_tr || '';
+  const hijriEl = document.querySelector('[data-i18n="hijri"]');
+  hijriEl.dataset.tr = hijri; hijriEl.dataset.de = hijriDe(hijri);
+  renderPrayerTimes(row);
+}
+
+// Nächste Gebetszeit aus dem Zeitplan. Eine erreichte Zeit bleibt 60 s als "Vakit geldi" stehen.
+function findNextPrayer(iso) {
+  const limit = Date.now() - 60_000;
+  for (const day of state.schedule || []) {
+    for (const [key, tr, de] of labels) {
+      const at = (day.at?.[key] || 0) * 1000;
+      if (at <= limit) continue;
+      const later = day.date !== iso;
+      return { at, time: day[key], tr: tr + (later ? ' (yarın)' : ''), de: de + (later ? ' (morgen)' : '') };
+    }
+  }
+  // Ältere Server ohne Zeitplan
+  const next = state.next_prayer;
+  const at = Date.parse(next?.target || '');
+  if (!(at > limit)) return null;
+  return { at, time: next.time, tr: `${next.label_tr || ''}${next.suffix_tr || ''}`, de: `${next.label_de || ''}${next.suffix_de || ''}` };
+}
+
+// Läuft jede Sekunde und braucht kein Netz.
+function tick() {
+  updateClock();
+  $('offline-note').hidden = !state || Date.now() - lastContact < 5 * 60_000;
+  if (!state) return;
+  const iso = todayIso();
+  const next = findNextPrayer(iso);
+  const nextId = next ? `${iso}:${next.at}` : 'none';
+  if (iso !== shownDay || nextId !== shownNext) {
+    if (iso !== shownDay) renderDay(iso);
+    renderNextPrayer(next);
+    shownDay = iso; shownNext = nextId;
+    applyLang(currentLang);
+  }
+  if (next) renderCountdown(next.at - Date.now());
 }
 
 function prayerCard(key, tr, de, time) {
@@ -160,16 +233,18 @@ function renderPrayerTimes(times) {
 }
 
 function renderNextPrayer(next) {
-  clearInterval(countdownTimer);
-  const panel = $('next-prayer-panel');
-  if (!next) { $('next-main').hidden = true; $('next-error').hidden = false; return; }
-  $('next-main').hidden = false; $('next-error').hidden = true;
-  $('next-name').dataset.tr = `${next.label_tr || ''}${next.suffix_tr || ''}`;
-  $('next-name').dataset.de = `${next.label_de || ''}${next.suffix_de || ''}`;
+  $('next-main').hidden = !next; $('next-error').hidden = !!next;
+  if (!next) return;
+  $('next-name').dataset.tr = next.tr;
+  $('next-name').dataset.de = next.de;
   $('next-time').textContent = next.time || '';
-  panel.dataset.nextTarget = next.target || '';
-  tickCountdown();
-  countdownTimer = setInterval(tickCountdown, 1000);
+}
+
+function renderCountdown(diffMs) {
+  const el = $('next-countdown');
+  if (diffMs <= 0) { el.textContent = currentLang === 'de' ? 'Gebetszeit' : 'Vakit geldi'; return; }
+  const sec = Math.floor(diffMs / 1000);
+  el.textContent = `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`;
 }
 
 function renderWeather(weather) {
@@ -213,17 +288,6 @@ function applyLang(lang) {
 
 function toggleLang() { currentLang = currentLang === 'tr' ? 'de' : 'tr'; applyLang(currentLang); }
 function updateClock() { const now = new Date(); $('clock').textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`; }
-function tickCountdown() {
-  const targetIso = $('next-prayer-panel').dataset.nextTarget;
-  if (!targetIso) return;
-  const diffMs = new Date(targetIso) - new Date();
-  const el = $('next-countdown');
-  if (diffMs <= 0) { el.textContent = currentLang === 'de' ? 'Gebetszeit' : 'Vakit geldi'; if (diffMs <= -60000) loadConfig().then(() => loadServerTheme(true)).then(loadDisplay); return; }
-  let sec = Math.floor(diffMs / 1000);
-  const h = pad(Math.floor(sec / 3600)); sec %= 3600;
-  const m = pad(Math.floor(sec / 60)); const s = pad(sec % 60);
-  el.textContent = `${h}:${m}:${s}`;
-}
 function updateTickerSpeed() {
   const ticker = document.querySelector('.ticker'); const track = ticker?.querySelector('.ticker__track'); if (!track) return;
   const speed = Number(ticker.dataset.speed) || 60; const width = track.scrollWidth / 2; track.style.setProperty('--ticker-duration', `${Math.max(10, width / speed)}s`);
@@ -246,11 +310,11 @@ async function checkVersion() {
   try { const v = await fetchJson('/version/' + encodeURIComponent(CLIENT_ID)); if (initialVersion && v.version && v.version !== initialVersion) { initialVersion = v.version; await loadConfig().then(() => loadServerTheme(true)).then(loadDisplay); } } catch (_) {}
 }
 
-setInterval(updateClock, 1000); updateClock();
+setInterval(tick, 1000); updateClock();
 setTimeout(() => { toggleLang(); setInterval(toggleLang, 18000); }, 18000);
 setInterval(loadDisplay, 60_000);
-setInterval(checkVersion, 5_000);
+setInterval(() => once('version', checkVersion), 5_000);
 setInterval(checkAssetVersion, 60_000);
-setInterval(() => loadServerTheme(false), 4_000);
+setInterval(() => once('theme', () => loadServerTheme(false)), 4_000);
 window.addEventListener('load', updateTickerSpeed);
 loadConfig().then(() => loadServerTheme(true)).then(loadDisplay);

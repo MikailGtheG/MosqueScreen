@@ -6,7 +6,8 @@ services:
       - "8080:8080"
     volumes:
       - ./server/data:/app/server/data
-    environment:
+    environment: &server-env
+      PHP_CLI_SERVER_WORKERS: 4
       ADMIN_EMAIL: ${ADMIN_EMAIL:?ADMIN_EMAIL in .env setzen}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD in .env setzen}
       WEATHER_API_KEY: ${WEATHER_API_KEY:-}
@@ -14,6 +15,15 @@ services:
       LOCATION_ID: ${LOCATION_ID:-11007}
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Berlin}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
+
+  # Holt Gebetszeiten, Hidschri-Datum und Wetter im Voraus, damit Displays nie auf Fremd-APIs warten.
+  refresh:
+    build: ./server
+    restart: unless-stopped
+    command: sh -c 'while true; do php scripts/refresh_cache.php; sleep 300; done'
+    volumes:
+      - ./server/data:/app/server/data
+    environment: *server-env
 
   # Display zum Testen im Browser. Auf dem Raspberry Pi übernimmt das kiosk/setup-kiosk.sh.
   client:

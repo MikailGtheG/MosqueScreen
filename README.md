@@ -10,7 +10,7 @@ Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt belie
 - Wetter, Lauftext und Ankündigung
 - Türkisch und Deutsch, Wechsel alle 18 Sekunden
 - Mehrere Moscheen pro Server, jeweils mit eigenen Titeln, Texten und Farben
-- Zeigt bei Verbindungsausfall die zuletzt geladenen Daten
+- Läuft bei Verbindungsausfall mit den gespeicherten Gebetszeiten der nächsten Wochen weiter
 - Kiosk-Setup mit Autostart, Watchdog und nächtlichem Neustart
 
 ## Aufbau
@@ -57,6 +57,16 @@ ADMIN_EMAIL="ich@example.com" ADMIN_PASSWORD="ein-langes-passwort" \
 Der erste Super-Admin entsteht beim ersten Zugriff aus `ADMIN_EMAIL` und `ADMIN_PASSWORD`. Gibt es bereits einen, werden beide Werte ignoriert. Ein Standardpasswort gibt es nicht.
 
 Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor.
+
+### Daten aktualisieren
+
+`server/scripts/refresh_cache.php` holt Gebetszeiten, Hidschri-Datum und Wetter im Voraus. Docker startet das Skript automatisch alle 5 Minuten. Ohne Docker übernimmt das ein Cronjob desselben Benutzers, unter dem PHP läuft:
+
+```cron
+*/5 * * * * cd /pfad/zu/MosqueScreen/server && WEATHER_API_KEY="..." php scripts/refresh_cache.php
+```
+
+`WEATHER_API_KEY`, `DB_PATH` und `APP_TIMEZONE` müssen dieselben Werte haben wie beim Server. Fehlt der Cronjob, holt der Server abgelaufene Daten selbst, mit höchstens 4 Sekunden Wartezeit je Quelle.
 
 ### Einstellungen
 
@@ -122,7 +132,7 @@ Logs liegen in `/var/log/mosque-kiosk/`. Menüpunkt 4 des Skripts zeigt eine vol
   "apiBase": "https://api.example.com",
   "clientId": "moschee-duisburg",
   "lang": "tr",
-  "assetVersion": "2026-12-25-1"
+  "assetVersion": "2026-12-25-2"
 }
 ```
 
@@ -139,6 +149,7 @@ cd server
 export DB_PATH=/tmp/mosquescreen-test.db    # nie gegen die produktive Datenbank testen
 php scripts/validate_assignments.php
 php scripts/validate_simple_content.php
+php scripts/validate_schedule.php
 php scripts/validate_weather_translation.php
 ```
 

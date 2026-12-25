@@ -19,6 +19,8 @@ GET /api/version/{slug}
 
 `/api/version/{slug}` liefert eine Nummer, die mit jeder Inhaltsänderung steigt. Das Display fragt sie alle 5 Sekunden ab.
 
+`/api/display/{slug}` enthält in `schedule` alle bekannten Tage ab heute. `at` sind Unix-Zeitstempel in Sekunden. Damit berechnet das Display die nächste Gebetszeit selbst. `next_prayer` bleibt für ältere Displays erhalten.
+
 ## Anmeldung
 
 ```http
