@@ -15,8 +15,9 @@ services:
       LOCATION_ID: ${LOCATION_ID:-11007}
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Berlin}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      TRUST_PROXY: ${TRUST_PROXY:-}
 
-  # Holt Gebetszeiten, Hidschri-Datum und Wetter im Voraus, damit Displays nie auf Fremd-APIs warten.
+  # Holt Gebetszeiten und Wetter im Voraus, damit Displays nie auf Fremd-APIs warten.
   refresh:
     build: ./server
     restart: unless-stopped

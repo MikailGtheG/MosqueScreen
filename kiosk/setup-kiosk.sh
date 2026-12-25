@@ -45,7 +45,6 @@ need_root() {
 }
 
 uid_of_kiosk_user() { id -u "$KIOSK_USER"; }
-gid_of_kiosk_user() { id -g "$KIOSK_USER"; }
 
 apt_install() {
   export DEBIAN_FRONTEND=noninteractive
@@ -102,7 +101,7 @@ install_base_packages() {
   info "Installiere Basis-Pakete für Trixie..."
   apt_install \
     unzip python3 curl wget ca-certificates gnupg lsb-release \
-    network-manager xdotool x11-utils x11-xserver-utils unclutter \
+    network-manager libglib2.0-bin xdotool x11-utils x11-xserver-utils unclutter \
     procps iproute2 dnsutils net-tools psmisc
 
   systemctl enable --now NetworkManager || true
@@ -374,23 +373,40 @@ epiphany_bin() {
   fi
 }
 
-send_f11() {
-  for i in {1..25}; do
-    if command -v xdotool >/dev/null 2>&1; then
-      local wid=""
-      wid="\$(xdotool search --onlyvisible --class "epiphany" 2>/dev/null | head -n1 || true)"
-      [[ -z "\$wid" ]] && wid="\$(xdotool search --onlyvisible --name "localhost\\|Mosque\\|Gebets\\|Diyanet\\|DITIB" 2>/dev/null | head -n1 || true)"
-      if [[ -n "\$wid" ]]; then
-        xdotool windowactivate "\$wid" >/dev/null 2>&1 || true
-        sleep 0.5
-        xdotool key F11 >/dev/null 2>&1 || true
-        log "F11 an Fenster \$wid gesendet."
+# Hauptfenster von Epiphany. Offene Dialoge (modal) werden per Escape geschlossen.
+find_window() {
+  local wid main=""
+  for wid in \$(xdotool search --onlyvisible --class "epiphany" 2>/dev/null || true); do
+    if [[ "\$(xprop -id "\$wid" _NET_WM_STATE 2>/dev/null || true)" == *_NET_WM_STATE_MODAL* ]]; then
+      xdotool windowactivate --sync "\$wid" key Escape >/dev/null 2>&1 || true
+    else
+      main="\$wid"
+    fi
+  done
+  echo "\$main"
+}
+
+is_fullscreen() {
+  [[ "\$(xprop -id "\$1" _NET_WM_STATE 2>/dev/null || true)" == *_NET_WM_STATE_FULLSCREEN* ]]
+}
+
+# Drückt F11 nur, wenn das Fenster nachweislich nicht im Vollbild ist, und prüft das Ergebnis.
+ensure_fullscreen() {
+  local wid
+  for _ in {1..15}; do
+    wid="\$(find_window)"
+    if [[ -n "\$wid" ]]; then
+      is_fullscreen "\$wid" && return 0
+      xdotool windowactivate --sync "\$wid" >/dev/null 2>&1 || true
+      xdotool key F11 >/dev/null 2>&1 || true
+      sleep 2
+      if is_fullscreen "\$wid"; then
+        log "Vollbild aktiv, Fenster \$wid."
         return 0
       fi
     fi
     sleep 1
   done
-  log "WARN: Kein Epiphany-Fenster für F11 gefunden. Unter Wayland ist das normal."
   return 1
 }
 
@@ -419,12 +435,15 @@ log "Environment: browser=\$BROWSER user=\$KIOSK_USER home=\$HOME DISPLAY=\$DISP
 pkill -u "\$UID_NUM" -f "epiphany|epiphany-browser|WebKitWebProcess" >/dev/null 2>&1 || true
 sleep 2
 
+# Keine Rückfrage "Als Standardbrowser festlegen?" über der Anzeige.
+gsettings set org.gnome.Epiphany ask-for-default false >/dev/null 2>&1 || true
+
 log "Starte Epiphany NORMAL ohne Spezialparameter: \$BROWSER \$APP_URL"
 "\$BROWSER" "\$APP_URL" >> "\$LOG_FILE" 2>&1 &
 BPID=\$!
 
 sleep 8
-send_f11 || true
+ensure_fullscreen || log "WARN: Vollbild nicht erreicht. Läuft die Sitzung unter X11?"
 
 if ! kill -0 "\$BPID" >/dev/null 2>&1; then
   log "ERROR: Epiphany wurde direkt nach Start beendet."
@@ -432,6 +451,10 @@ if ! kill -0 "\$BPID" >/dev/null 2>&1; then
 fi
 
 log "Epiphany läuft mit PID \$BPID. Warte auf Prozessende."
+# Im Hintergrund prüfen, damit ein Browserabsturz sofort zum Neustart führt.
+(while sleep 30; do ensure_fullscreen || true; done) 9>&- &
+MONITOR=\$!
+trap 'kill "\$MONITOR" >/dev/null 2>&1 || true' EXIT
 wait "\$BPID"
 EOF
 
@@ -447,9 +470,8 @@ EOF
 }
 
 create_kiosk_service() {
-  local uid gid
+  local uid
   uid="$(uid_of_kiosk_user)"
-  gid="$(gid_of_kiosk_user)"
 
   cat >/etc/systemd/system/mosque-kiosk.service <<EOF
 [Unit]
@@ -616,13 +638,27 @@ Description=Nightly reboot at 03:00
 
 [Timer]
 OnCalendar=*-*-* 03:00:00
-Persistent=true
 Unit=mosque-nightly-reboot.service
 
 [Install]
 WantedBy=timers.target
 EOF
   say "Nightly reboot Timer erstellt."
+}
+
+create_logrotate() {
+  cat >/etc/logrotate.d/mosque-kiosk <<EOF
+${LOG_DIR}/*.log {
+    su ${KIOSK_USER} ${KIOSK_USER}
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
+EOF
+  say "Log-Rotation eingerichtet."
 }
 
 disable_desktop_disturbances() {
@@ -964,6 +1000,7 @@ full_setup() {
   create_desktop_autostart
   create_watchdog
   create_nightly_reboot
+  create_logrotate
   disable_desktop_disturbances
   enable_services
   validate_kiosk

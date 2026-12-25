@@ -8,8 +8,6 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    env:
-      DB_PATH: /tmp/mosquescreen-ci.db
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -18,11 +16,16 @@ jobs:
           extensions: pdo_sqlite, curl, mbstring
       - name: PHP-Syntax
         run: find server -name '*.php' -print0 | xargs -0 -n1 php -l
-      - name: Server-Validierung
-        run: for f in server/scripts/validate_*.php; do php "$f" || exit 1; done
+      - name: Server-Tests
+        run: python3 tests/test_server.py
       - name: JavaScript-Syntax
         run: find client server/public -name '*.js' -print0 | xargs -0 -n1 node --check
       - name: Kiosk-Skript
         run: bash -n kiosk/setup-kiosk.sh && shellcheck -S error kiosk/setup-kiosk.sh
       - name: theme-runtime.js in Client und Panel identisch
         run: cmp client/assets/theme-runtime.js server/public/panel/theme-assets/theme-runtime.js
+      - name: Display-Tests
+        run: |
+          pip install --break-system-packages playwright
+          python3 -m playwright install --with-deps chromium
+          python3 tests/test_display.py

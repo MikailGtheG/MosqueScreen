@@ -17,7 +17,7 @@ GET /api/display/{slug}/theme
 GET /api/version/{slug}
 ```
 
-`/api/version/{slug}` liefert eine Nummer, die mit jeder Inhaltsänderung steigt. Das Display fragt sie alle 5 Sekunden ab.
+`/api/version/{slug}` liefert eine Nummer, die mit jeder Inhaltsänderung steigt, und die Serverzeit in Millisekunden. Das Display fragt sie alle 10 Sekunden ab.
 
 `/api/display/{slug}` enthält in `schedule` alle bekannten Tage ab heute. `at` sind Unix-Zeitstempel in Sekunden. Damit berechnet das Display die nächste Gebetszeit selbst. `next_prayer` bleibt für ältere Displays erhalten.
 
@@ -72,4 +72,18 @@ PUT    /api/users/{id}/clients
 DELETE /api/users/{id}/clients/{client_id}
 ```
 
-Die Endpunkte `/api/my-announcements` und `/api/clients/{id}/announcements` stammen aus einer älteren Version. Display und Panel nutzen sie nicht mehr.
+Ein leeres `weather_api_key` behält den gespeicherten Key, `"clear_weather_api_key": true` löscht ihn.
+
+## Fehler
+
+```json
+{"error": "validation_error", "message": "Slug existiert bereits."}
+```
+
+| Status | Bedeutung |
+|---|---|
+| 401 | Nicht angemeldet oder falsche Zugangsdaten |
+| 403 | Keine Berechtigung |
+| 404 | Nicht gefunden, bei Displays auch: Client deaktiviert |
+| 422 | Ungültige Eingabe oder letzter Super-Admin |
+| 429 | Zu viele Fehlversuche beim Login |

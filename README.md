@@ -19,11 +19,12 @@ Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt belie
 client/    Display-Seite (HTML/JS/CSS, ohne Build-Schritt)
 server/    PHP-API, Super-Admin (/admin) und Client-Panel (/panel), SQLite
 kiosk/     Setup-Skript für den Raspberry Pi
+tests/     Server- und Display-Tests
 docs/      API-Referenz
 ```
 
 ```text
-Raspberry Pi (client/ in Epiphany)  --HTTP-->  Server (PHP + SQLite)  -->  Gebetszeiten, Hidschri, Wetter
+Raspberry Pi (client/ in Epiphany)  --HTTP-->  Server (PHP + SQLite)  -->  Gebetszeiten, Wetter
 ```
 
 ## Server starten
@@ -54,13 +55,13 @@ ADMIN_EMAIL="ich@example.com" ADMIN_PASSWORD="ein-langes-passwort" \
 | `http://localhost:8080/health` | Statusprüfung |
 | `http://localhost:5173` | Display zum Testen (nur Docker) |
 
-Der erste Super-Admin entsteht beim ersten Zugriff aus `ADMIN_EMAIL` und `ADMIN_PASSWORD`. Gibt es bereits einen, werden beide Werte ignoriert. Ein Standardpasswort gibt es nicht.
+Der erste Super-Admin entsteht beim ersten Zugriff aus `ADMIN_EMAIL` und `ADMIN_PASSWORD`. Gibt es bereits einen aktiven, werden beide Werte ignoriert. Ein Standardpasswort gibt es nicht.
 
-Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor.
+Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor. Setze dann `TRUST_PROXY=1` und mach Port 8080 nicht direkt erreichbar.
 
 ### Daten aktualisieren
 
-`server/scripts/refresh_cache.php` holt Gebetszeiten, Hidschri-Datum und Wetter im Voraus. Docker startet das Skript automatisch alle 5 Minuten. Ohne Docker übernimmt das ein Cronjob desselben Benutzers, unter dem PHP läuft:
+`server/scripts/refresh_cache.php` holt Gebetszeiten mit Hidschri-Datum und Wetter im Voraus. Docker startet das Skript automatisch alle 5 Minuten. Ohne Docker übernimmt das ein Cronjob desselben Benutzers, unter dem PHP läuft:
 
 ```cron
 */5 * * * * cd /pfad/zu/MosqueScreen/server && WEATHER_API_KEY="..." php scripts/refresh_cache.php
@@ -78,6 +79,7 @@ Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor.
 | `LOCATION_ID` | `11007` | Diyanet-Orts-ID des ersten Clients (11007 = Duisburg) |
 | `APP_TIMEZONE` | `Europe/Berlin` | Zeitzone |
 | `CORS_ORIGIN` | `*` | Erlaubte Herkunft für API-Aufrufe |
+| `TRUST_PROXY` | leer | `1`, wenn der Server nur über einen Reverse Proxy erreichbar ist. Sonst zählt das Login-Limit alle Besucher als eine Adresse |
 | `DB_PATH` | `server/data/app.db` | Pfad zur SQLite-Datei |
 
 ## Raspberry Pi einrichten
@@ -132,7 +134,7 @@ Logs liegen in `/var/log/mosque-kiosk/`. Menüpunkt 4 des Skripts zeigt eine vol
   "apiBase": "https://api.example.com",
   "clientId": "moschee-duisburg",
   "lang": "tr",
-  "assetVersion": "2026-12-25-2"
+  "assetVersion": "2026-12-25-3"
 }
 ```
 
@@ -140,18 +142,20 @@ Logs liegen in `/var/log/mosque-kiosk/`. Menüpunkt 4 des Skripts zeigt eine vol
 - `assetVersion` bei jeder Änderung an CSS oder JS erhöhen. Laufende Displays laden dann innerhalb einer Minute neu.
 - Zum Testen lassen sich Werte per URL überschreiben: `?client=...&lang=de&apiBase=...`
 
-**Auflösung:** Das Layout ist für 4K (3840 × 2160) ausgelegt. Bei 1920 × 1080 werden Inhalte abgeschnitten.
+**Auflösung:** Das Layout ist für 4K (3840 × 2160) entworfen und skaliert auf kleinere 16:9-Bildschirme bis 1366 × 768 mit.
+
+**Uhrzeit:** Mit Verbindung gleicht das Display seine Uhr mit dem Server ab. Der Pi 4 hat keine Hardware-Uhr, der Pi 5 braucht dafür eine Batterie. Startet ein Pi ohne beides und ohne Netz, kann die Uhrzeit falsch sein. Das Display weist dann darauf hin.
 
 ## Entwicklung
 
 ```bash
-cd server
-export DB_PATH=/tmp/mosquescreen-test.db    # nie gegen die produktive Datenbank testen
-php scripts/validate_assignments.php
-php scripts/validate_simple_content.php
-php scripts/validate_schedule.php
-php scripts/validate_weather_translation.php
+python3 tests/test_server.py        # braucht nur PHP und Python
+
+pip install playwright && playwright install chromium
+python3 tests/test_display.py       # simuliert unter anderem Yatsı, Mitternacht und Verbindungsausfälle
 ```
+
+Die Tests legen eigene Datenbanken an und rühren `server/data/app.db` nicht an.
 
 `theme-runtime.js` liegt in `client/assets/` und `server/public/panel/theme-assets/` und muss in beiden Ordnern identisch sein. Die CI prüft das.
 
@@ -161,8 +165,12 @@ Die API ist in [docs/API.md](docs/API.md) beschrieben.
 
 `server/data/app.db` enthält Benutzer, Passwort-Hashes, Sitzungen und API-Keys. Diese Datei und `.env` stehen in `.gitignore` und gehören nie ins Repository.
 
+- Nach 10 Fehlversuchen pro Konto und Adresse ist der Login 15 Minuten gesperrt, insgesamt nach 50 pro Adresse.
+- Ein neues Passwort beendet alle anderen Sitzungen des Benutzers.
+- Sitzungen liegen nur als Hash in der Datenbank.
+
 ## Datenquellen und Marken
 
-Gebetszeiten: [ezanvakti.emushaf.net](https://ezanvakti.emushaf.net), Hidschri-Datum: [Aladhan](https://aladhan.com), Wetter: [OpenWeather](https://openweathermap.org).
+Gebetszeiten und Hidschri-Datum nach Diyanet: [ezanvakti.emushaf.net](https://ezanvakti.emushaf.net), Wetter: [OpenWeather](https://openweathermap.org).
 
 Das DITIB-Logo in `client/assets/logo.png` gehört seinem Rechteinhaber. Für andere Moscheen die Datei ersetzen.

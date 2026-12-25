@@ -3,14 +3,16 @@ let CLIENT_ID = 'moschee-duisburg';
 let CACHE_KEY = 'mosque-display-cache-v3:moschee-duisburg';
 let currentLang = 'tr';
 let state = null;
-let initialVersion = null;
+let stateIsCached = false;
+let inactive = false;
+let clockOffset = 0;
 let ASSET_VERSION = window.MOSQUE_ASSET_VERSION || null;
 let lastContact = 0;
+const startedAt = Date.now();
 let shownDay = null;
 let shownNext = null;
 const busy = new Set();
 let currentThemeVersion = null;
-let lastThemeLoadOk = false;
 
 const labels = [
   ['fajr', 'İmsak', 'Imsak'],
@@ -87,27 +89,18 @@ async function loadConfig() {
   window.MosqueTheme?.applyTheme(window.MosqueTheme.loadSavedTheme(CLIENT_ID));
 }
 
-async function loadServerTheme(force = false) {
-  if (!window.MosqueTheme || !CLIENT_ID) return;
+async function loadServerTheme() {
+  if (!window.MosqueTheme) return;
   try {
     const data = await fetchJson('/display/' + encodeURIComponent(CLIENT_ID) + '/theme');
-    const version = data.version || data.updated_at || 'empty';
-    if (!force && version === currentThemeVersion) return;
+    const version = data.version || 'empty';
+    if (version === currentThemeVersion) return;
     currentThemeVersion = version;
-    lastThemeLoadOk = true;
-    const theme = window.MosqueTheme.sanitizeTheme(data.theme || {});
-    const key = window.MosqueTheme.getThemeStorageKey(CLIENT_ID);
-    if (Object.keys(theme).length) {
-      window.MosqueTheme.clearInlineTheme();
-      window.MosqueTheme.applyTheme(theme);
-      localStorage.setItem(key, JSON.stringify(theme));
-    } else {
-      localStorage.removeItem(key);
-      window.MosqueTheme.clearInlineTheme();
-    }
-  } catch (_) {
-    if (!lastThemeLoadOk) window.MosqueTheme.applyTheme(window.MosqueTheme.loadSavedTheme(CLIENT_ID));
-  }
+    const theme = window.MosqueTheme.sanitizeTheme(data.theme);
+    window.MosqueTheme.clearInlineTheme();
+    window.MosqueTheme.applyTheme(theme);
+    localStorage.setItem(window.MosqueTheme.getThemeStorageKey(CLIENT_ID), JSON.stringify(theme));
+  } catch (_) {} // Das gespeicherte Design aus loadConfig bleibt aktiv.
 }
 
 // Hängende Verbindungen nach 15 s abbrechen, sonst blockieren sie alle weiteren Anfragen.
@@ -116,8 +109,13 @@ async function fetchJson(path) {
   const timer = setTimeout(() => ctrl.abort(), 15_000);
   try {
     const res = await fetch(API_BASE.replace(/\/$/, '') + path, { cache: 'no-store', signal: ctrl.signal });
-    if (!res.ok) throw new Error(`API ${res.status}`);
-    return await res.json();
+    const data = await res.json().catch(() => null);
+    if (res.status === 404 && data?.error === 'client_not_found') setInactive(true);
+    if (!res.ok || !data) throw new Error(`API ${res.status}`);
+    setInactive(false);
+    lastContact = Date.now();
+    if (data.time) syncClock(data.time);
+    return data;
   } finally { clearTimeout(timer); }
 }
 
@@ -128,13 +126,24 @@ async function once(name, task) {
   try { await task(); } finally { busy.delete(name); }
 }
 
+// Serverzeit übernehmen, wenn die Uhr des Pi mehr als 5 s abweicht.
+function syncClock(serverMs) {
+  const diff = serverMs - Date.now();
+  clockOffset = Math.abs(diff) > 5000 ? diff : 0;
+}
+function now() { return Date.now() + clockOffset; }
+
+function setInactive(value) {
+  inactive = value;
+  $('inactive-note').hidden = !value;
+}
+
 async function loadDisplay() {
   await once('display', async () => {
     try {
       const data = await fetchJson('/display/' + encodeURIComponent(CLIENT_ID));
       state = data;
-      lastContact = Date.now();
-      initialVersion ??= data.app?.version || '0';
+      stateIsCached = false;
       try { localStorage.setItem(CACHE_KEY, JSON.stringify({ saved_at: new Date().toISOString(), data })); } catch (_) {}
       render(data);
     } catch (_) {
@@ -148,7 +157,7 @@ function restoreCache() {
     const cached = JSON.parse(localStorage.getItem(CACHE_KEY));
     if (!cached?.data) return;
     state = cached.data;
-    lastContact = Date.parse(cached.saved_at) || 0;
+    stateIsCached = true;
     render(state);
   } catch (_) {}
 }
@@ -165,10 +174,19 @@ function render(data) {
   updateTickerSpeed();
 }
 
-// Heutiges Datum in der Zeitzone der Moschee, unabhängig vom Stand der Serverdaten.
-function todayIso() {
-  try { return new Intl.DateTimeFormat('en-CA', { timeZone: state?.app?.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
-  catch (_) { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+// Datum und Uhrzeit in der Zeitzone der Moschee, unabhängig von der Einstellung des Pi.
+let formatter = null;
+let formatterZone = null;
+function localParts() {
+  const zone = state?.app?.timezone;
+  if (!formatter || zone !== formatterZone) {
+    const options = { hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' };
+    try { formatter = new Intl.DateTimeFormat('en-GB', { ...options, timeZone: zone }); }
+    catch (_) { formatter = new Intl.DateTimeFormat('en-GB', options); }
+    formatterZone = zone;
+  }
+  const p = Object.fromEntries(formatter.formatToParts(new Date(now())).map(x => [x.type, x.value]));
+  return { iso: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}:${p.second}` };
 }
 
 function renderDay(iso) {
@@ -185,7 +203,7 @@ function renderDay(iso) {
 
 // Nächste Gebetszeit aus dem Zeitplan. Eine erreichte Zeit bleibt 60 s als "Vakit geldi" stehen.
 function findNextPrayer(iso) {
-  const limit = Date.now() - 60_000;
+  const limit = now() - 60_000;
   for (const day of state.schedule || []) {
     for (const [key, tr, de] of labels) {
       const at = (day.at?.[key] || 0) * 1000;
@@ -203,10 +221,10 @@ function findNextPrayer(iso) {
 
 // Läuft jede Sekunde und braucht kein Netz.
 function tick() {
-  updateClock();
-  $('offline-note').hidden = !state || Date.now() - lastContact < 5 * 60_000;
+  const { iso, time } = localParts();
+  $('clock').textContent = time;
+  renderOfflineNote();
   if (!state) return;
-  const iso = todayIso();
   const next = findNextPrayer(iso);
   const nextId = next ? `${iso}:${next.at}` : 'none';
   if (iso !== shownDay || nextId !== shownNext) {
@@ -215,7 +233,18 @@ function tick() {
     shownDay = iso; shownNext = nextId;
     applyLang(currentLang);
   }
-  if (next) renderCountdown(next.at - Date.now());
+  if (next) renderCountdown(next.at - now());
+}
+
+// Ohne Serverkontakt seit dem Start ist auch die Uhrzeit des Pi ungeprüft (Pi 4 hat keine Hardware-Uhr).
+function renderOfflineNote() {
+  const note = $('offline-note');
+  const since = lastContact || startedAt;
+  note.hidden = inactive || Date.now() - since < (lastContact ? 5 : 1) * 60_000;
+  if (note.hidden) return;
+  note.dataset.tr = lastContact ? 'Bağlantı yok' : 'Bağlantı yok, saati kontrol edin';
+  note.dataset.de = lastContact ? 'Keine Verbindung' : 'Keine Verbindung, Uhrzeit prüfen';
+  note.textContent = currentLang === 'de' ? note.dataset.de : note.dataset.tr;
 }
 
 function prayerCard(key, tr, de, time) {
@@ -287,7 +316,6 @@ function applyLang(lang) {
 }
 
 function toggleLang() { currentLang = currentLang === 'tr' ? 'de' : 'tr'; applyLang(currentLang); }
-function updateClock() { const now = new Date(); $('clock').textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`; }
 function updateTickerSpeed() {
   const ticker = document.querySelector('.ticker'); const track = ticker?.querySelector('.ticker__track'); if (!track) return;
   const speed = Number(ticker.dataset.speed) || 60; const width = track.scrollWidth / 2; track.style.setProperty('--ticker-duration', `${Math.max(10, width / speed)}s`);
@@ -306,15 +334,26 @@ async function checkAssetVersion() {
   } catch (_) {}
 }
 
+// Kleine Abfrage alle 10 s. Inhalte und Design werden nur bei einer neuen Version geladen.
 async function checkVersion() {
-  try { const v = await fetchJson('/version/' + encodeURIComponent(CLIENT_ID)); if (initialVersion && v.version && v.version !== initialVersion) { initialVersion = v.version; await loadConfig().then(() => loadServerTheme(true)).then(loadDisplay); } } catch (_) {}
+  try {
+    const { version } = await fetchJson('/version/' + encodeURIComponent(CLIENT_ID));
+    if (state && !stateIsCached && version === state.app?.version) return;
+    await loadServerTheme();
+    await loadDisplay();
+  } catch (_) {}
 }
 
-setInterval(tick, 1000); updateClock();
-setTimeout(() => { toggleLang(); setInterval(toggleLang, 18000); }, 18000);
-setInterval(loadDisplay, 60_000);
-setInterval(() => once('version', checkVersion), 5_000);
-setInterval(checkAssetVersion, 60_000);
-setInterval(() => once('theme', () => loadServerTheme(false)), 4_000);
+async function refreshAll() {
+  await loadServerTheme();
+  await loadDisplay();
+}
+
+setInterval(tick, 1000);
+tick();
+setTimeout(() => { toggleLang(); setInterval(toggleLang, 18_000); }, 18_000);
 window.addEventListener('load', updateTickerSpeed);
-loadConfig().then(() => loadServerTheme(true)).then(loadDisplay);
+loadConfig().then(refreshAll);
+setInterval(() => once('version', checkVersion), 10_000);
+setInterval(refreshAll, 5 * 60_000); // Wetter und Zeitplan
+setInterval(checkAssetVersion, 60_000);
