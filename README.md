@@ -164,6 +164,16 @@ sudo bash upgrade.sh                       # oder direkt auf dem Pi
 
 Zeigt das Display danach innerhalb von 5 Minuten keine Gebetszeiten, stellt das Skript die vorherige Version wieder her und bricht ab. Dasselbe Skript aktualisiert später auch Kiosk-Skript und Systemdienste, die das Fernupdate nicht anfasst.
 
+### VNC
+
+Das Setup richtet `x11vnc` für den echten Bildschirm ein. Zeigt VNC auf einem älteren Pi nur Grau, läuft dort noch `wayvnc`, das nur Wayland kann:
+
+```bash
+sudo bash kiosk/setup-vnc.sh
+```
+
+Der Zugang geht nur über SSH: `ssh -L 5901:localhost:5900 BENUTZER@ADRESSE`, dann im VNC-Programm `localhost:5901` öffnen.
+
 ### Dienste und Logs
 
 | Dienst | Aufgabe |

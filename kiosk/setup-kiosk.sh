@@ -132,25 +132,8 @@ enable_ssh() {
 }
 
 enable_vnc() {
-  info "Aktiviere VNC, soweit auf Trixie verfügbar..."
-  if command -v raspi-config >/dev/null 2>&1; then
-    raspi-config nonint do_vnc 0 >/dev/null 2>&1 || true
-  fi
-
-  if systemctl list-unit-files | grep -q '^vncserver-x11-serviced.service'; then
-    systemctl enable --now vncserver-x11-serviced.service || true
-    say "RealVNC aktiviert."
-    return 0
-  fi
-
-  apt-get install -y wayvnc || true
-  if command -v wayvnc >/dev/null 2>&1; then
-    warn "WayVNC ist installiert. Je nach Trixie-Image bitte VNC im Raspberry-Pi-Menü aktivieren."
-    return 0
-  fi
-
-  apt-get install -y tigervnc-standalone-server tigervnc-common || true
-  warn "TigerVNC installiert. Kein Passwort hardcoded. Bei Bedarf mit 'vncpasswd' konfigurieren."
+  info "Richte VNC ein..."
+  bash "${SCRIPT_DIR}/setup-vnc.sh" || warn "VNC ist nicht eingerichtet. Später nachholen: sudo bash kiosk/setup-vnc.sh"
 }
 
 install_tailscale() {
@@ -770,7 +753,7 @@ validate_kiosk() {
 
   echo
   info "VNC Status:"
-  systemctl --no-pager --type=service | grep -Ei "vnc|wayvnc" || warn "Kein aktiver VNC-Service sichtbar."
+  systemctl --no-pager --type=service | grep -Ei "vnc" || warn "Kein aktiver VNC-Service sichtbar."
 
   echo
   info "Tailscale Status:"
