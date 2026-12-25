@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Display-Design · Panel</title>
+  <link rel="stylesheet" href="/panel/theme-assets/style.css?v=server-theme-1">
+</head>
+<body class="theme-body">
+  <main class="theme-shell">
+    <section class="theme-card" id="theme-app">
+      <div class="theme-head">
+        <div>
+          <h1>Display-Design</h1>
+          <p class="theme-muted">Client: <strong id="theme-client-label">lädt...</strong></p>
+        </div>
+        <a class="theme-link" href="/panel">Zurück</a>
+      </div>
+
+      <div class="theme-preview">
+        <div class="theme-preview-title">Live-Vorschau</div>
+        <div class="theme-preview-row"><span>Gebetszeit</span><strong>20:45</strong></div>
+        <div class="theme-preview-ticker">Lauftext Vorschau</div>
+      </div>
+
+      <form id="theme-form" class="theme-form"></form>
+
+      <div class="theme-actions">
+        <button id="theme-save" class="theme-btn" type="button">Speichern</button>
+        <button id="theme-reset" class="theme-btn theme-btn-secondary" type="button">Reset</button>
+      </div>
+
+      <details class="theme-details">
+        <summary>Export / Import</summary>
+        <textarea id="theme-json" class="theme-textarea" rows="8" spellcheck="false"></textarea>
+        <div class="theme-actions">
+          <button id="theme-export" class="theme-btn theme-btn-secondary" type="button">Export</button>
+          <button id="theme-import" class="theme-btn theme-btn-secondary" type="button">Import</button>
+        </div>
+      </details>
+
+      <p id="theme-status" class="success" hidden></p>
+      <p class="theme-muted small">Server-Speicher für diesen Client. Keine PIN nötig, Login im Panel reicht.</p>
+    </section>
+  </main>
+  <script src="/panel/theme-assets/theme-runtime.js?v=server-theme-1"></script>
+  <script src="/panel/theme-assets/theme-panel.js?v=server-theme-1"></script>
+</body>
+</html>

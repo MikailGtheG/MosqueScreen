@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hacı Bayram Camii Duisburg-Meiderich - Namaz Vakitleri</title>
+  <script>
+    (function () {
+      'use strict';
+      const DEFAULT_VERSION = '2026-05-06-1';
+      let configPromise = null;
+
+      function addVersion(url, version) {
+        const sep = url.includes('?') ? '&' : '?';
+        return url + sep + 'v=' + encodeURIComponent(version || DEFAULT_VERSION);
+      }
+
+      async function loadConfig() {
+        if (configPromise) return configPromise;
+        configPromise = fetch('config.json?cfg=' + Date.now(), { cache: 'no-store' })
+          .then(res => res.ok ? res.json() : {})
+          .catch(() => ({}))
+          .then(cfg => {
+            window.MOSQUE_BOOT_CONFIG = Object.assign({}, window.MOSQUE_CONFIG || {}, cfg || {});
+            window.MOSQUE_ASSET_VERSION = window.MOSQUE_BOOT_CONFIG.assetVersion || DEFAULT_VERSION;
+            return window.MOSQUE_BOOT_CONFIG;
+          });
+        return configPromise;
+      }
+
+      function loadStyleOnce(href, version) {
+        const finalHref = addVersion(href, version);
+        if ([...document.styleSheets].some(sheet => sheet.href && sheet.href.endsWith(finalHref))) return;
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = finalHref;
+        document.head.appendChild(link);
+      }
+
+      function loadScript(src, version) {
+        return new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = addVersion(src, version);
+          script.defer = false;
+          script.onload = resolve;
+          script.onerror = reject;
+          document.body.appendChild(script);
+        });
+      }
+
+      async function loadScriptsSequentially(scripts) {
+        const cfg = await loadConfig();
+        const version = cfg.assetVersion || DEFAULT_VERSION;
+        for (const src of scripts) await loadScript(src, version);
+      }
+
+      window.MosqueAssets = { loadConfig, loadStyleOnce, loadScriptsSequentially, addVersion };
+      loadConfig().then(cfg => loadStyleOnce('assets/style.css', cfg.assetVersion || DEFAULT_VERSION));
+    })();
+  </script>
+</head>
+<body>
+<div class="page">
+  <header class="top-bar">
+    <div class="logo"><img src="assets/logo.png" alt="Cami Logosu" /></div>
+    <div class="title"><h1><span id="display-title-top">Hacı Bayram Camii</span><br><span id="display-title-bottom">Duisburg-Meiderich</span></h1></div>
+    <div class="dates">
+      <div class="gregorian" data-i18n="gregorian"></div>
+      <div class="hijri" data-i18n="hijri"></div>
+    </div>
+  </header>
+
+  <main class="content">
+    <section class="prayers">
+      <h2 data-tr="Bugünün Namaz Vakitleri" data-de="Heutige Gebetszeiten">Bugünün Namaz Vakitleri</h2>
+      <div class="prayer-grid" id="prayer-grid"></div>
+      <p class="error" id="prayer-error" hidden data-tr="Bugünün namaz vakitleri bulunamadı. Lütfen daha sonra tekrar deneyiniz." data-de="Die Gebetszeiten für heute konnten nicht geladen werden. Bitte später erneut versuchen."></p>
+    </section>
+
+    <section class="side-panel">
+      <div class="clock-panel"><div class="big-clock" id="clock"></div></div>
+
+      <div class="next-prayer-panel" id="next-prayer-panel" data-next-target="">
+        <h2 data-tr="Sonraki Vakit" data-de="Nächste Gebetszeit">Sonraki Vakit</h2>
+        <div class="next-main" id="next-main">
+          <div class="next-countdown" id="next-countdown"></div>
+          <div class="next-info">
+            <div class="next-name" id="next-name"></div>
+            <div class="next-time" id="next-time"></div>
+          </div>
+        </div>
+        <p class="error" id="next-error" hidden data-tr="Sonraki vakit bilgisi şu anda mevcut değil." data-de="Die nächste Gebetszeit ist aktuell nicht verfügbar."></p>
+      </div>
+
+      <div class="weather">
+        <h2 data-tr="Duisburg Hava Durumu" data-de="Wetter in Duisburg">Duisburg Hava Durumu</h2>
+        <div id="weather-content"></div>
+      </div>
+
+      <div class="announcements">
+        <h2 data-tr="Duyurular" data-de="Ankündigungen">Duyurular</h2>
+        <div id="announcements-content"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="ticker-wrapper">
+    <div class="ticker" data-speed="60">
+      <div class="ticker__track">
+        <span class="ticker__item" id="ticker-1"></span>
+        <span class="ticker__item" id="ticker-2" aria-hidden="true"></span>
+      </div>
+    </div>
+  </footer>
+</div>
+<script>
+  window.MosqueAssets.loadScriptsSequentially([
+    'config.js',
+    'assets/theme-runtime.js',
+    'app.js'
+  ]).catch(err => {
+    console.error('Asset loading failed:', err);
+    document.body.insertAdjacentHTML('afterbegin', '<p style="padding:1rem;color:#fecaca;background:#450a0a">Client-Dateien konnten nicht geladen werden.</p>');
+  });
+</script>
+</body>
+</html>

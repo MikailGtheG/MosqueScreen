@@ -1,0 +1,73 @@
+# API
+
+Alle Pfade funktionieren mit und ohne das Präfix `/api`. Geschützte Endpunkte erwarten `Authorization: Bearer <token>`. Ein Token gilt 14 Tage.
+
+## Rollen
+
+- `super_admin`: verwaltet Clients, Benutzer und Zuweisungen
+- `client_admin`: bearbeitet Inhalte und Farben der zugewiesenen Clients
+- Display: braucht keine Anmeldung
+
+## Öffentlich
+
+```http
+GET /api/health
+GET /api/display/{slug}
+GET /api/display/{slug}/theme
+GET /api/version/{slug}
+```
+
+`/api/version/{slug}` liefert eine Nummer, die mit jeder Inhaltsänderung steigt. Das Display fragt sie alle 5 Sekunden ab.
+
+## Anmeldung
+
+```http
+POST /api/auth/login     {"email": "...", "password": "..."}
+POST /api/auth/logout
+GET  /api/me
+```
+
+## Inhalte (`client_admin` und `super_admin`)
+
+```http
+GET    /api/my-client
+GET    /api/my-client-content?client_id={id}
+PUT    /api/my-client-content
+GET    /api/clients/{id}/theme
+PUT    /api/clients/{id}/theme
+DELETE /api/clients/{id}/theme
+```
+
+```json
+{
+  "client_id": 1,
+  "display_title_top": "Örnek Camii",
+  "display_title_bottom": "Duisburg",
+  "ticker_text": "Willkommen",
+  "announcement_text": "Heute Vortrag nach Isha",
+  "announcement_active": true
+}
+```
+
+## Verwaltung
+
+`GET /api/clients` und `GET /api/clients/{id}` liefern einem `client_admin` nur zugewiesene Clients. Alles andere ist `super_admin` vorbehalten.
+
+```http
+GET    /api/clients
+POST   /api/clients
+GET    /api/clients/{id}
+PUT    /api/clients/{id}
+DELETE /api/clients/{id}
+
+GET    /api/users
+POST   /api/users
+GET    /api/users/{id}
+PUT    /api/users/{id}
+DELETE /api/users/{id}
+GET    /api/users/{id}/clients
+PUT    /api/users/{id}/clients
+DELETE /api/users/{id}/clients/{client_id}
+```
+
+Die Endpunkte `/api/my-announcements` und `/api/clients/{id}/announcements` stammen aus einer älteren Version. Display und Panel nutzen sie nicht mehr.

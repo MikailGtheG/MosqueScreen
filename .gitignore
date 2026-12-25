@@ -1,0 +1,15 @@
+# Zugangsdaten
+.env
+
+# Datenbank: enthält Benutzer, Passwort-Hashes, Sessions und API-Keys
+server/data/*
+!server/data/.gitkeep
+*.db
+*.db-*
+*.sqlite*
+
+*.zip
+*.log
+.DS_Store
+.idea/
+.vscode/

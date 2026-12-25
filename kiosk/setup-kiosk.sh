@@ -1,0 +1,1016 @@
+#!/usr/bin/env bash
+# setup-kiosk.sh
+# MosqueScreen Kiosk Setup für Raspberry Pi 4 und 5
+# Zielsystem: Raspberry Pi OS Trixie 64-bit Desktop
+#
+# Start:
+#   chmod +x setup-kiosk.sh
+#   sudo ./setup-kiosk.sh
+#
+# Optional:
+#   TAILSCALE_AUTHKEY="tskey-..." sudo -E ./setup-kiosk.sh
+
+set -Eeuo pipefail
+
+APP_DIR="/opt/mosque-client"
+APP_PORT="5173"
+APP_URL="http://localhost:${APP_PORT}"
+ZIP_NAME="client.zip"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_CLIENT_DIR="$(dirname "$SCRIPT_DIR")/client"
+LOG_DIR="/var/log/mosque-kiosk"
+STATE_DIR="/var/lib/mosque-kiosk"
+WATCHDOG_SCRIPT="/usr/local/bin/mosque-kiosk-watchdog"
+KIOSK_START_SCRIPT="/usr/local/bin/mosque-kiosk-start"
+KIOSK_LOCK="/tmp/mosque-kiosk.lock"
+
+KIOSK_USER="${SUDO_USER:-${USER:-pi}}"
+KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6 || true)"
+if [[ -z "${KIOSK_HOME}" || ! -d "${KIOSK_HOME}" ]]; then
+  KIOSK_HOME="/home/${KIOSK_USER}"
+fi
+ZIP_PATH="${KIOSK_HOME}/${ZIP_NAME}"
+
+say() { echo -e "\033[1;32m[OK]\033[0m $*"; }
+info() { echo -e "\033[1;34m[INFO]\033[0m $*"; }
+warn() { echo -e "\033[1;33m[WARN]\033[0m $*"; }
+err() { echo -e "\033[1;31m[ERR]\033[0m $*" >&2; }
+pause() { read -r -p "Weiter mit Enter..." _ || true; }
+
+need_root() {
+  if [[ "${EUID}" -ne 0 ]]; then
+    err "Bitte mit sudo starten: sudo ./setup-kiosk.sh"
+    exit 1
+  fi
+}
+
+uid_of_kiosk_user() { id -u "$KIOSK_USER"; }
+gid_of_kiosk_user() { id -g "$KIOSK_USER"; }
+
+apt_install() {
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y "$@"
+}
+
+ensure_dirs() {
+  mkdir -p "$LOG_DIR" "$STATE_DIR"
+  touch "$LOG_DIR/setup.log" "$LOG_DIR/watchdog.log" "$LOG_DIR/kiosk.log" "$LOG_DIR/kiosk-service.log" "$LOG_DIR/web.log"
+  chown -R "$KIOSK_USER":"$KIOSK_USER" "$LOG_DIR" "$STATE_DIR" || true
+}
+
+cleanup_old_kiosk_install() {
+  need_root
+  ensure_dirs
+  info "Räume alte Mosque-Kiosk Services/Skripte auf..."
+
+  local stamp
+  stamp="$(date +%Y%m%d-%H%M%S)"
+
+  for t in mosque-kiosk-watchdog.timer mosque-nightly-reboot.timer; do
+    systemctl disable --now "$t" >/dev/null 2>&1 || true
+  done
+
+  for s in mosque-kiosk.service mosque-client-web.service mosque-kiosk-watchdog.service mosque-nightly-reboot.service; do
+    systemctl stop "$s" >/dev/null 2>&1 || true
+    systemctl disable "$s" >/dev/null 2>&1 || true
+  done
+
+  mkdir -p "/etc/systemd/system/mosque-old-${stamp}"
+  for f in \
+    /etc/systemd/system/mosque-client-web.service \
+    /etc/systemd/system/mosque-kiosk.service \
+    /etc/systemd/system/mosque-kiosk-watchdog.service \
+    /etc/systemd/system/mosque-kiosk-watchdog.timer \
+    /etc/systemd/system/mosque-nightly-reboot.service \
+    /etc/systemd/system/mosque-nightly-reboot.timer; do
+    [[ -f "$f" ]] && mv "$f" "/etc/systemd/system/mosque-old-${stamp}/"
+  done
+
+  rm -f "$WATCHDOG_SCRIPT" "$KIOSK_START_SCRIPT" "$STATE_DIR/watchdog-fail-count" "$STATE_DIR/watchdog-grace-until" "$KIOSK_LOCK"
+
+  if [[ -f "${KIOSK_HOME}/.config/autostart/mosque-kiosk.desktop" ]]; then
+    mkdir -p "${KIOSK_HOME}/.config/autostart/old-${stamp}"
+    mv "${KIOSK_HOME}/.config/autostart/mosque-kiosk.desktop" "${KIOSK_HOME}/.config/autostart/old-${stamp}/" || true
+  fi
+
+  systemctl daemon-reload
+  say "Alte Services/Skripte entfernt. Programme und ${APP_DIR} bleiben erhalten."
+}
+
+install_base_packages() {
+  info "Installiere Basis-Pakete für Trixie..."
+  apt_install \
+    unzip python3 curl wget ca-certificates gnupg lsb-release \
+    network-manager xdotool x11-utils x11-xserver-utils unclutter \
+    procps iproute2 dnsutils net-tools psmisc
+
+  systemctl enable --now NetworkManager || true
+  say "Basis-Pakete installiert."
+}
+
+install_browser() {
+  info "Installiere Epiphany / GNOME Web..."
+  apt-get install -y epiphany-browser || apt-get install -y epiphany || true
+
+  if command -v epiphany-browser >/dev/null 2>&1 || command -v epiphany >/dev/null 2>&1; then
+    say "Epiphany verfügbar."
+  else
+    err "Epiphany konnte nicht installiert/gefunden werden."
+    return 1
+  fi
+}
+
+enable_ssh() {
+  info "Aktiviere SSH..."
+  apt-get install -y openssh-server || true
+  systemctl enable --now ssh || systemctl enable --now sshd || true
+  say "SSH aktiviert."
+}
+
+enable_vnc() {
+  info "Aktiviere VNC, soweit auf Trixie verfügbar..."
+  if command -v raspi-config >/dev/null 2>&1; then
+    raspi-config nonint do_vnc 0 >/dev/null 2>&1 || true
+  fi
+
+  if systemctl list-unit-files | grep -q '^vncserver-x11-serviced.service'; then
+    systemctl enable --now vncserver-x11-serviced.service || true
+    say "RealVNC aktiviert."
+    return 0
+  fi
+
+  apt-get install -y wayvnc || true
+  if command -v wayvnc >/dev/null 2>&1; then
+    warn "WayVNC ist installiert. Je nach Trixie-Image bitte VNC im Raspberry-Pi-Menü aktivieren."
+    return 0
+  fi
+
+  apt-get install -y tigervnc-standalone-server tigervnc-common || true
+  warn "TigerVNC installiert. Kein Passwort hardcoded. Bei Bedarf mit 'vncpasswd' konfigurieren."
+}
+
+install_tailscale() {
+  info "Installiere/Aktiviere Tailscale..."
+  if ! command -v tailscale >/dev/null 2>&1; then
+    curl -fsSL https://tailscale.com/install.sh | sh
+  fi
+  systemctl enable --now tailscaled || true
+
+  if [[ -n "${TAILSCALE_AUTHKEY:-}" ]]; then
+    tailscale up --authkey "${TAILSCALE_AUTHKEY}" --ssh || warn "tailscale up fehlgeschlagen."
+  else
+    warn "Tailscale Login bei Bedarf:"
+    echo "  sudo tailscale up --ssh"
+  fi
+}
+
+deploy_client() {
+  info "Deploye Client nach ${APP_DIR}..."
+  # Quelle: client/ aus dem geklonten Repo, sonst client.zip im Home-Verzeichnis.
+  local source=""
+  if [[ -f "${REPO_CLIENT_DIR}/index.html" ]]; then
+    source="repo"
+  elif [[ -f "$ZIP_PATH" ]]; then
+    source="zip"
+  else
+    err "Kein Client gefunden: weder ${REPO_CLIENT_DIR} noch ${ZIP_PATH}"
+    return 1
+  fi
+
+  local old_config=""
+  if [[ -d "$APP_DIR" ]]; then
+    local backup
+    backup="${APP_DIR}.backup.$(date +%Y%m%d-%H%M%S)"
+    info "Alte Client-Version wird gesichert: ${backup}"
+    mv "$APP_DIR" "$backup"
+    [[ -f "${backup}/config.json" ]] && old_config="${backup}/config.json"
+  fi
+
+  mkdir -p "$APP_DIR"
+  if [[ "$source" == "repo" ]]; then
+    cp -r "${REPO_CLIENT_DIR}/." "$APP_DIR/"
+    configure_client "$old_config"
+  else
+    unzip -q "$ZIP_PATH" -d "$APP_DIR"
+  fi
+
+  if [[ ! -f "${APP_DIR}/index.html" ]]; then
+    local first_dir
+    first_dir="$(find "$APP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
+    if [[ -n "$first_dir" && -f "${first_dir}/index.html" ]]; then
+      shopt -s dotglob
+      mv "${first_dir}"/* "$APP_DIR"/
+      rmdir "$first_dir" || true
+      shopt -u dotglob
+    fi
+  fi
+
+  if [[ ! -f "${APP_DIR}/index.html" ]]; then
+    err "index.html nicht gefunden."
+    find "$APP_DIR" -maxdepth 3 -type f | sed 's/^/  /'
+    return 1
+  fi
+
+  chown -R "$KIOSK_USER":"$KIOSK_USER" "$APP_DIR"
+  chmod -R u+rwX,go+rX "$APP_DIR"
+
+  say "Client installiert (Quelle: ${source})."
+  if [[ -f "${APP_DIR}/config.json" ]]; then
+    info "config.json:"
+    sed 's/^/  /' "${APP_DIR}/config.json"
+  fi
+}
+
+# Fragt apiBase, clientId und lang ab. Vorgabe ist die bisherige Konfiguration auf diesem Pi.
+configure_client() {
+  local defaults="${1:-}"
+  [[ -n "$defaults" ]] || defaults="${APP_DIR}/config.json"
+  local api_base client_id lang input
+  api_base="$(json_value "$defaults" apiBase)"
+  client_id="$(json_value "$defaults" clientId)"
+  lang="$(json_value "$defaults" lang)"
+
+  read -r -p "Server-URL [${api_base}]: " input || true; api_base="${input:-$api_base}"
+  read -r -p "Client-ID / Slug [${client_id}]: " input || true; client_id="${input:-$client_id}"
+  read -r -p "Startsprache tr/de [${lang}]: " input || true; lang="${input:-$lang}"
+
+  python3 - "${APP_DIR}/config.json" "$api_base" "$client_id" "$lang" <<'PY'
+import json, sys
+path, api, client, lang = sys.argv[1:]
+with open(path, encoding="utf-8") as f:
+    cfg = json.load(f)
+cfg.update(apiBase=api, clientId=client, lang=lang)
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+PY
+}
+
+json_value() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' "$1" "$2" 2>/dev/null || true
+}
+
+create_web_service() {
+  cat >/etc/systemd/system/mosque-client-web.service <<EOF
+[Unit]
+Description=Mosque Display Local Web Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=${KIOSK_USER}
+Group=${KIOSK_USER}
+WorkingDirectory=${APP_DIR}
+ExecStart=/usr/bin/python3 -m http.server ${APP_PORT}
+Restart=always
+RestartSec=3
+StandardOutput=append:${LOG_DIR}/web.log
+StandardError=append:${LOG_DIR}/web.log
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  say "mosque-client-web.service erstellt."
+}
+
+create_kiosk_start_script() {
+  local uid
+  uid="$(uid_of_kiosk_user)"
+
+  cat >"$KIOSK_START_SCRIPT" <<EOF
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+APP_URL="${APP_URL}"
+LOG_FILE="${LOG_DIR}/kiosk.log"
+STATE_DIR="${STATE_DIR}"
+KIOSK_USER="${KIOSK_USER}"
+KIOSK_HOME="${KIOSK_HOME}"
+LOCK_FILE="${KIOSK_LOCK}"
+UID_NUM="${uid}"
+
+mkdir -p "\$(dirname "\$LOG_FILE")" "\$STATE_DIR" "\$KIOSK_HOME/.config"
+touch "\$LOG_FILE"
+
+log() { echo "[\$(date -Is)] \$*" >> "\$LOG_FILE"; }
+
+exec 9>"\$LOCK_FILE"
+if ! flock -n 9; then
+  log "Kiosk läuft bereits, beende zweite Instanz."
+  exit 0
+fi
+
+export HOME="\$KIOSK_HOME"
+export XDG_RUNTIME_DIR="/run/user/\$UID_NUM"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/\$UID_NUM/bus"
+export XAUTHORITY="\${XAUTHORITY:-\$KIOSK_HOME/.Xauthority}"
+export DISPLAY="\${DISPLAY:-:0}"
+export NO_AT_BRIDGE=1
+
+detect_session_id() {
+  loginctl list-sessions --no-legend 2>/dev/null | awk -v u="\$KIOSK_USER" '\$3==u {print \$1; exit}'
+}
+
+detect_session_type() {
+  local sid="\${1:-}"
+  [[ -n "\$sid" ]] && loginctl show-session "\$sid" -p Type --value 2>/dev/null || true
+}
+
+detect_display() {
+  local sid="\${1:-}" d=""
+  if [[ -n "\$sid" ]]; then
+    d="\$(loginctl show-session "\$sid" -p Display --value 2>/dev/null || true)"
+  fi
+  [[ -z "\$d" && -S /tmp/.X11-unix/X0 ]] && d=":0"
+  [[ -z "\$d" ]] && d=":0"
+  echo "\$d"
+}
+
+wait_for_desktop() {
+  for i in {1..120}; do
+    local sid typ
+    sid="\$(detect_session_id || true)"
+    typ="\$(detect_session_type "\$sid" || true)"
+
+    if [[ -n "\$sid" || -S /tmp/.X11-unix/X0 ]]; then
+      export DISPLAY="\$(detect_display "\$sid")"
+      log "Desktop erkannt: session=\${sid:-none} type=\${typ:-unknown} DISPLAY=\$DISPLAY XDG_RUNTIME_DIR=\$XDG_RUNTIME_DIR"
+      if [[ "\${typ:-}" == "wayland" ]]; then
+        log "WARN: Wayland erkannt. F11 per xdotool funktioniert zuverlässig nur unter X11."
+        log "Empfehlung: sudo raspi-config -> Advanced Options -> Wayland -> X11, dann reboot."
+      fi
+      return 0
+    fi
+
+    log "Warte auf Desktop/X11 (\$i/120)"
+    sleep 2
+  done
+
+  log "WARN: Keine Desktop-Session erkannt. Versuche trotzdem DISPLAY=\$DISPLAY."
+}
+
+wait_for_web() {
+  for i in {1..90}; do
+    if curl -fsS --max-time 5 "\$APP_URL" >/dev/null 2>&1; then
+      log "Webserver erreichbar: \$APP_URL"
+      return 0
+    fi
+    log "Warte auf \$APP_URL (\$i/90)"
+    sleep 2
+  done
+  log "ERROR: Webserver nicht erreichbar: \$APP_URL"
+  return 1
+}
+
+epiphany_bin() {
+  if command -v epiphany-browser >/dev/null 2>&1; then
+    echo "epiphany-browser"
+  elif command -v epiphany >/dev/null 2>&1; then
+    echo "epiphany"
+  else
+    return 1
+  fi
+}
+
+send_f11() {
+  for i in {1..25}; do
+    if command -v xdotool >/dev/null 2>&1; then
+      local wid=""
+      wid="\$(xdotool search --onlyvisible --class "epiphany" 2>/dev/null | head -n1 || true)"
+      [[ -z "\$wid" ]] && wid="\$(xdotool search --onlyvisible --name "localhost\\|Mosque\\|Gebets\\|Diyanet\\|DITIB" 2>/dev/null | head -n1 || true)"
+      if [[ -n "\$wid" ]]; then
+        xdotool windowactivate "\$wid" >/dev/null 2>&1 || true
+        sleep 0.5
+        xdotool key F11 >/dev/null 2>&1 || true
+        log "F11 an Fenster \$wid gesendet."
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  log "WARN: Kein Epiphany-Fenster für F11 gefunden. Unter Wayland ist das normal."
+  return 1
+}
+
+log "===== Kiosk Start Trixie Epiphany Simple ====="
+wait_for_desktop
+wait_for_web
+
+xset s off >/dev/null 2>&1 || true
+xset -dpms >/dev/null 2>&1 || true
+xset s noblank >/dev/null 2>&1 || true
+pgrep -x unclutter >/dev/null 2>&1 || unclutter -idle 0.5 -root >/dev/null 2>&1 &
+
+BROWSER="\$(epiphany_bin || true)"
+if [[ -z "\$BROWSER" ]]; then
+  log "ERROR: Epiphany nicht gefunden."
+  exit 1
+fi
+
+# Grace-Period für Watchdog, damit er beim Start nicht kämpft.
+echo \$(( \$(date +%s) + 90 )) > "\$STATE_DIR/watchdog-grace-until" || true
+
+log "Environment: browser=\$BROWSER user=\$KIOSK_USER home=\$HOME DISPLAY=\$DISPLAY XAUTHORITY=\$XAUTHORITY XDG_RUNTIME_DIR=\$XDG_RUNTIME_DIR DBUS=\$DBUS_SESSION_BUS_ADDRESS"
+
+# Nur alte Epiphany-Prozesse des Kiosk-Users VOR dem Start beenden.
+# Danach fasst der Watchdog Browserprozesse nicht direkt an.
+pkill -u "\$UID_NUM" -f "epiphany|epiphany-browser|WebKitWebProcess" >/dev/null 2>&1 || true
+sleep 2
+
+log "Starte Epiphany NORMAL ohne Spezialparameter: \$BROWSER \$APP_URL"
+"\$BROWSER" "\$APP_URL" >> "\$LOG_FILE" 2>&1 &
+BPID=\$!
+
+sleep 8
+send_f11 || true
+
+if ! kill -0 "\$BPID" >/dev/null 2>&1; then
+  log "ERROR: Epiphany wurde direkt nach Start beendet."
+  wait "\$BPID" || exit \$?
+fi
+
+log "Epiphany läuft mit PID \$BPID. Warte auf Prozessende."
+wait "\$BPID"
+EOF
+
+  chmod +x "$KIOSK_START_SCRIPT"
+  chown root:root "$KIOSK_START_SCRIPT"
+
+  if grep -qE -- '--application-mode|--profile|--kiosk' "$KIOSK_START_SCRIPT"; then
+    err "Validierung fehlgeschlagen: verbotener Epiphany/Kiosk-Parameter im Startscript."
+    return 1
+  fi
+
+  say "Einfaches Epiphany-Startscript erstellt."
+}
+
+create_kiosk_service() {
+  local uid gid
+  uid="$(uid_of_kiosk_user)"
+  gid="$(gid_of_kiosk_user)"
+
+  cat >/etc/systemd/system/mosque-kiosk.service <<EOF
+[Unit]
+Description=Mosque Display Epiphany Kiosk Browser
+After=graphical.target mosque-client-web.service
+Wants=graphical.target mosque-client-web.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=${KIOSK_USER}
+Group=${KIOSK_USER}
+Environment=HOME=${KIOSK_HOME}
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=${KIOSK_HOME}/.Xauthority
+Environment=XDG_RUNTIME_DIR=/run/user/${uid}
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${uid}/bus
+ExecStart=${KIOSK_START_SCRIPT}
+Restart=always
+RestartSec=8
+StandardOutput=append:${LOG_DIR}/kiosk-service.log
+StandardError=append:${LOG_DIR}/kiosk-service.log
+
+[Install]
+WantedBy=graphical.target
+EOF
+  say "mosque-kiosk.service erstellt."
+}
+
+create_desktop_autostart() {
+  local autostart_dir="${KIOSK_HOME}/.config/autostart"
+  mkdir -p "$autostart_dir"
+  cat >"${autostart_dir}/mosque-kiosk.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Mosque Kiosk
+Comment=Start Mosque Display Epiphany Kiosk
+Exec=${KIOSK_START_SCRIPT}
+Terminal=false
+X-GNOME-Autostart-enabled=true
+EOF
+  chown -R "$KIOSK_USER":"$KIOSK_USER" "$autostart_dir"
+  say "Desktop-Autostart als Fallback erstellt."
+}
+
+create_watchdog() {
+  cat >"$WATCHDOG_SCRIPT" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+APP_URL="http://localhost:5173"
+LOG_DIR="/var/log/mosque-kiosk"
+STATE_DIR="/var/lib/mosque-kiosk"
+FAIL_FILE="${STATE_DIR}/watchdog-fail-count"
+GRACE_FILE="${STATE_DIR}/watchdog-grace-until"
+MAX_FAILS=5
+
+mkdir -p "$LOG_DIR" "$STATE_DIR"
+touch "$LOG_DIR/watchdog.log"
+log() { echo "[$(date -Is)] $*" >> "$LOG_DIR/watchdog.log"; }
+
+now="$(date +%s)"
+if [[ -f "$GRACE_FILE" ]]; then
+  grace="$(cat "$GRACE_FILE" 2>/dev/null || echo 0)"
+  if [[ "$grace" =~ ^[0-9]+$ && "$now" -lt "$grace" ]]; then
+    log "Grace Period aktiv bis $grace. Kein Eingriff."
+    exit 0
+  fi
+fi
+
+fails=0
+[[ -f "$FAIL_FILE" ]] && fails="$(cat "$FAIL_FILE" 2>/dev/null || echo 0)"
+
+# Ohne grafische Session nicht rebooten.
+if ! loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}' | grep -q . && [[ ! -S /tmp/.X11-unix/X0 ]]; then
+  log "Keine grafische Session/X11 Socket sichtbar. Kein Reboot."
+  exit 0
+fi
+
+ok=1
+
+if ! systemctl is-active --quiet mosque-client-web.service; then
+  log "Webservice nicht aktiv."
+  ok=0
+fi
+
+if ! curl -fsS --max-time 8 "$APP_URL" >/dev/null 2>&1; then
+  log "App URL nicht erreichbar: $APP_URL"
+  ok=0
+fi
+
+# Nur prüfen, nicht killen.
+if ! pgrep -f "epiphany|epiphany-browser|WebKitWebProcess" >/dev/null 2>&1; then
+  log "Epiphany/WebKit Prozess fehlt."
+  ok=0
+fi
+
+if [[ "$ok" -eq 1 ]]; then
+  echo 0 > "$FAIL_FILE"
+  exit 0
+fi
+
+fails=$((fails + 1))
+echo "$fails" > "$FAIL_FILE"
+log "Fehlercount: $fails"
+
+if [[ "$fails" -lt "$MAX_FAILS" ]]; then
+  log "Starte mosque-kiosk.service neu. Keine Browserprozesse werden direkt gekillt."
+  systemctl restart mosque-kiosk.service || true
+  exit 0
+fi
+
+log "Zu viele Fehler. Reboot."
+echo 0 > "$FAIL_FILE"
+systemctl reboot
+EOF
+  chmod +x "$WATCHDOG_SCRIPT"
+  chown root:root "$WATCHDOG_SCRIPT"
+
+  if grep -qE 'pkill.*epiphany|killall.*epiphany' "$WATCHDOG_SCRIPT"; then
+    err "Validierung fehlgeschlagen: Watchdog enthält aggressives Browser-Killing."
+    return 1
+  fi
+
+  cat >/etc/systemd/system/mosque-kiosk-watchdog.service <<EOF
+[Unit]
+Description=Mosque Kiosk Watchdog
+
+[Service]
+Type=oneshot
+ExecStart=${WATCHDOG_SCRIPT}
+EOF
+
+  cat >/etc/systemd/system/mosque-kiosk-watchdog.timer <<EOF
+[Unit]
+Description=Run Mosque Kiosk Watchdog every 2 minutes
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=2min
+AccuracySec=30s
+Unit=mosque-kiosk-watchdog.service
+
+[Install]
+WantedBy=timers.target
+EOF
+
+  say "Entschärfter Watchdog erstellt."
+}
+
+create_nightly_reboot() {
+  cat >/etc/systemd/system/mosque-nightly-reboot.service <<EOF
+[Unit]
+Description=Nightly reboot for Mosque Kiosk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl reboot
+EOF
+
+  cat >/etc/systemd/system/mosque-nightly-reboot.timer <<EOF
+[Unit]
+Description=Nightly reboot at 03:00
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+Unit=mosque-nightly-reboot.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  say "Nightly reboot Timer erstellt."
+}
+
+disable_desktop_disturbances() {
+  info "Deaktiviere Screensaver/DPMS/Suspend soweit möglich..."
+  mkdir -p "${KIOSK_HOME}/.config/lxsession/LXDE-pi"
+  local autostart="${KIOSK_HOME}/.config/lxsession/LXDE-pi/autostart"
+  touch "$autostart"
+  grep -q "xset s off" "$autostart" || cat >>"$autostart" <<'EOF'
+
+@xset s off
+@xset -dpms
+@xset s noblank
+@unclutter -idle 0.5 -root
+EOF
+  chown -R "$KIOSK_USER":"$KIOSK_USER" "${KIOSK_HOME}/.config" || true
+  systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
+  say "Desktop-Störungen reduziert."
+}
+
+enable_services() {
+  info "Aktiviere Services..."
+  systemctl daemon-reload
+  systemctl enable --now mosque-client-web.service
+  systemctl enable mosque-kiosk.service
+  systemctl enable --now mosque-kiosk-watchdog.timer
+  systemctl enable --now mosque-nightly-reboot.timer
+
+  # Nicht blockierend starten.
+  systemctl start --no-block mosque-kiosk.service || warn "Kiosk-Service konnte nicht angestoßen werden."
+  say "Services aktiviert."
+}
+
+validate_kiosk() {
+  echo
+  info "Validierung:"
+  [[ -f "${APP_DIR}/index.html" ]] && say "index.html vorhanden" || warn "index.html fehlt"
+
+  curl -fsS --max-time 8 "$APP_URL" >/dev/null 2>&1 && say "Webserver erreichbar: $APP_URL" || warn "Webserver nicht erreichbar: $APP_URL"
+
+  command -v epiphany-browser >/dev/null 2>&1 && say "epiphany-browser gefunden" || command -v epiphany >/dev/null 2>&1 && say "epiphany gefunden" || warn "Epiphany nicht gefunden"
+
+  for s in mosque-client-web.service mosque-kiosk.service; do
+    systemctl is-enabled --quiet "$s" && say "$s enabled" || warn "$s nicht enabled"
+    systemctl is-active --quiet "$s" && say "$s aktiv" || warn "$s nicht aktiv"
+  done
+
+  for t in mosque-kiosk-watchdog.timer mosque-nightly-reboot.timer; do
+    systemctl is-enabled --quiet "$t" && say "$t enabled" || warn "$t nicht enabled"
+    systemctl is-active --quiet "$t" && say "$t aktiv" || warn "$t nicht aktiv"
+  done
+
+  [[ -f "${KIOSK_HOME}/.config/autostart/mosque-kiosk.desktop" ]] && say "Desktop Autostart existiert" || warn "Desktop Autostart fehlt"
+  grep -qE -- '--application-mode|--profile|--kiosk' "$KIOSK_START_SCRIPT" && warn "Startscript enthält verbotene Parameter" || say "Startscript ohne verbotene Epiphany-Parameter"
+  grep -qE 'pkill.*epiphany|killall.*epiphany' "$WATCHDOG_SCRIPT" && warn "Watchdog killt Epiphany aggressiv" || say "Watchdog ohne aggressives Epiphany-Killing"
+
+  systemctl is-active --quiet ssh && say "SSH aktiv" || warn "SSH nicht aktiv"
+
+  echo
+  info "VNC Status:"
+  systemctl --no-pager --type=service | grep -Ei "vnc|wayvnc" || warn "Kein aktiver VNC-Service sichtbar."
+
+  echo
+  info "Tailscale Status:"
+  command -v tailscale >/dev/null 2>&1 && tailscale status || warn "Tailscale nicht installiert/eingeloggt."
+}
+
+ensure_nmcli() {
+  if ! command -v nmcli >/dev/null 2>&1; then
+    apt_install network-manager
+  fi
+  systemctl enable --now NetworkManager
+}
+
+network_test() {
+  local gw="${1:-}"
+  echo
+  info "Netzwerk-Test:"
+  ip -br addr || true
+  nmcli -t -f NAME,DEVICE,TYPE,STATE con show --active || true
+  [[ -n "$gw" ]] && { ping -c 2 -W 2 "$gw" >/dev/null 2>&1 && say "Gateway erreichbar: $gw" || warn "Gateway nicht erreichbar: $gw"; }
+  ping -c 2 -W 2 1.1.1.1 >/dev/null 2>&1 && say "Internet-IP erreichbar" || warn "Internet-IP nicht erreichbar"
+  ping -c 2 -W 3 google.com >/dev/null 2>&1 && say "DNS funktioniert" || warn "DNS-Test fehlgeschlagen"
+}
+
+confirm_overwrite_connection() {
+  local name="$1"
+  if nmcli con show "$name" >/dev/null 2>&1; then
+    read -r -p "Verbindung '${name}' existiert. Überschreiben? [y/N] " ans
+    case "$ans" in y|Y|j|J) nmcli con delete "$name" || true ;; *) warn "Abgebrochen."; return 1 ;; esac
+  fi
+}
+
+choose_dhcp_or_static() {
+  echo "IP-Konfiguration:"
+  echo "1) DHCP"
+  echo "2) Statisch"
+  read -r -p "Auswahl [1-2]: " mode
+  [[ "$mode" == "2" ]] && echo "static" || echo "dhcp"
+}
+
+configure_wifi() {
+  need_root
+  ensure_nmcli
+  info "Scanne WLAN-Netze..."
+  nmcli dev wifi rescan || true
+  sleep 2
+
+  mapfile -t SSIDS < <(nmcli -t -f SSID,SIGNAL,SECURITY dev wifi list | awk -F: 'length($1)>0 {print $1 "  Signal:" $2 "  Security:" $3}' | awk '!seen[$0]++' | head -n 30)
+
+  echo "Gefundene WLAN-Netze:"
+  local i=1
+  for item in "${SSIDS[@]}"; do echo "  $i) $item"; i=$((i+1)); done
+  echo "  m) SSID manuell eingeben"
+
+  read -r -p "SSID auswählen: " choice
+  local ssid=""
+  if [[ "$choice" == "m" || "$choice" == "M" ]]; then
+    read -r -p "SSID: " ssid
+  else
+    local idx=$((choice-1))
+    ssid="$(echo "${SSIDS[$idx]:-}" | sed 's/  Signal:.*$//')"
+  fi
+
+  [[ -z "$ssid" ]] && { err "Keine SSID ausgewählt."; return 1; }
+
+  read -r -s -p "WLAN-Passwort für '${ssid}' eingeben: " wifi_pass
+  echo
+
+  local con="mosque-wifi"
+  confirm_overwrite_connection "$con" || return 1
+
+  local mode
+  mode="$(choose_dhcp_or_static)"
+
+  nmcli con add type wifi ifname "*" con-name "$con" ssid "$ssid"
+  nmcli con modify "$con" wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$wifi_pass"
+
+  local gw=""
+  if [[ "$mode" == "static" ]]; then
+    read -r -p "IP-Adresse mit CIDR, z. B. 192.168.1.50/24: " ipcidr
+    read -r -p "Gateway, z. B. 192.168.1.1: " gw
+    read -r -p "DNS, z. B. 1.1.1.1 8.8.8.8: " dns
+    nmcli con modify "$con" ipv4.method manual ipv4.addresses "$ipcidr" ipv4.gateway "$gw" ipv4.dns "$dns"
+  else
+    nmcli con modify "$con" ipv4.method auto
+  fi
+
+  nmcli con modify "$con" connection.autoconnect yes
+  nmcli con up "$con"
+  say "WLAN konfiguriert."
+  network_test "$gw"
+}
+
+detect_ethernet_interface() {
+  ip -o link show | awk -F': ' '{print $2}' | grep -E '^(eth|end|enx|eno|ens)' | head -n1 || true
+}
+
+configure_ethernet() {
+  need_root
+  ensure_nmcli
+
+  local iface
+  iface="$(detect_ethernet_interface)"
+  [[ -z "$iface" ]] && { err "Kein Ethernet-Interface gefunden."; ip -br link; return 1; }
+
+  local con="mosque-ethernet"
+  confirm_overwrite_connection "$con" || return 1
+
+  local mode
+  mode="$(choose_dhcp_or_static)"
+
+  nmcli con add type ethernet ifname "$iface" con-name "$con"
+
+  local gw=""
+  if [[ "$mode" == "static" ]]; then
+    read -r -p "IP-Adresse mit CIDR, z. B. 192.168.1.50/24: " ipcidr
+    read -r -p "Gateway, z. B. 192.168.1.1: " gw
+    read -r -p "DNS, z. B. 1.1.1.1 8.8.8.8: " dns
+    nmcli con modify "$con" ipv4.method manual ipv4.addresses "$ipcidr" ipv4.gateway "$gw" ipv4.dns "$dns"
+  else
+    nmcli con modify "$con" ipv4.method auto
+  fi
+
+  nmcli con modify "$con" connection.autoconnect yes
+  nmcli con up "$con"
+  say "Ethernet konfiguriert."
+  network_test "$gw"
+}
+
+network_menu() {
+  while true; do
+    echo
+    echo "========================================"
+    echo " Netzwerk konfigurieren"
+    echo "========================================"
+    echo "1) WLAN konfigurieren"
+    echo "2) Ethernet konfigurieren"
+    echo "3) Netzwerkstatus anzeigen"
+    echo "4) Zurück"
+    read -r -p "Auswahl [1-4]: " n
+    case "$n" in
+      1) configure_wifi; pause ;;
+      2) configure_ethernet; pause ;;
+      3) network_test ""; pause ;;
+      4) return 0 ;;
+      *) warn "Ungültige Auswahl." ;;
+    esac
+  done
+}
+
+kiosk_diagnose() {
+  need_root
+  echo
+  info "Kiosk Diagnose"
+  echo "User: $KIOSK_USER"
+  echo "Home: $KIOSK_HOME"
+  echo "App URL: $APP_URL"
+
+  echo
+  echo "---- systemctl status mosque-kiosk ----"
+  systemctl status mosque-kiosk --no-pager || true
+
+  echo
+  echo "---- journalctl -u mosque-kiosk -n 150 ----"
+  journalctl -u mosque-kiosk -n 150 --no-pager || true
+
+  echo
+  echo "---- kiosk.log ----"
+  tail -n 200 "$LOG_DIR/kiosk.log" 2>/dev/null || warn "Keine kiosk.log"
+
+  echo
+  echo "---- watchdog.log ----"
+  tail -n 120 "$LOG_DIR/watchdog.log" 2>/dev/null || warn "Keine watchdog.log"
+
+  echo
+  echo "---- Prozesse ----"
+  pgrep -a epiphany || true
+  pgrep -a WebKit || true
+  ps aux | grep -E "epiphany|WebKit|gnome" | grep -v grep || true
+
+  echo
+  echo "---- Browser Pfade ----"
+  command -v epiphany-browser || true
+  command -v epiphany || true
+
+  echo
+  echo "---- Session/X11 ----"
+  echo "Shell XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-<leer>}"
+  who || true
+  loginctl list-sessions || true
+  local sid
+  sid="$(loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$KIOSK_USER" '$3==u {print $1; exit}' || true)"
+  [[ -n "$sid" ]] && loginctl show-session "$sid" || warn "Keine Session für $KIOSK_USER gefunden"
+  ls -la /tmp/.X11-unix 2>/dev/null || true
+
+  echo
+  echo "---- xdotool ----"
+  sudo -u "$KIOSK_USER" DISPLAY=:0 XAUTHORITY="${KIOSK_HOME}/.Xauthority" XDG_RUNTIME_DIR="/run/user/$(uid_of_kiosk_user)" xdotool getdisplaygeometry 2>&1 || true
+
+  echo
+  echo "---- curl ----"
+  curl -fsS --max-time 8 "$APP_URL" >/dev/null && say "curl $APP_URL erfolgreich" || warn "curl $APP_URL fehlgeschlagen"
+
+  warn "Wenn Wayland aktiv ist und F11 nicht greift: X11 aktivieren und rebooten."
+}
+
+epiphany_teststart() {
+  need_root
+  ensure_dirs
+
+  info "Epiphany Teststart"
+  if ! curl -fsS --max-time 8 "$APP_URL" >/dev/null 2>&1; then
+    warn "Webserver nicht erreichbar. Starte mosque-client-web..."
+    systemctl restart mosque-client-web.service || true
+    sleep 3
+  fi
+
+  curl -fsS --max-time 8 "$APP_URL" >/dev/null 2>&1 || { err "Webserver weiter nicht erreichbar: $APP_URL"; return 1; }
+
+  echo $(( $(date +%s) + 120 )) > "$STATE_DIR/watchdog-grace-until" || true
+  systemctl stop mosque-kiosk-watchdog.timer >/dev/null 2>&1 || true
+
+  read -r -p "Epiphany-Prozesse des Kiosk-Users für Test beenden? [y/N] " ans
+  case "$ans" in
+    y|Y|j|J) pkill -u "$(uid_of_kiosk_user)" -f "epiphany|epiphany-browser|WebKitWebProcess" >/dev/null 2>&1 || true ;;
+    *) warn "Test ohne Prozessbeenden." ;;
+  esac
+
+  local browser
+  browser="$(command -v epiphany-browser || command -v epiphany || true)"
+  [[ -z "$browser" ]] && { err "Epiphany nicht gefunden."; return 1; }
+
+  info "Starte als $KIOSK_USER: $browser $APP_URL"
+  sudo -u "$KIOSK_USER" env \
+    HOME="$KIOSK_HOME" \
+    DISPLAY=:0 \
+    XAUTHORITY="${KIOSK_HOME}/.Xauthority" \
+    XDG_RUNTIME_DIR="/run/user/$(uid_of_kiosk_user)" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(uid_of_kiosk_user)/bus" \
+    "$browser" "$APP_URL" >/tmp/mosque-epiphany-test.log 2>&1 &
+
+  sleep 8
+
+  sudo -u "$KIOSK_USER" env DISPLAY=:0 XAUTHORITY="${KIOSK_HOME}/.Xauthority" XDG_RUNTIME_DIR="/run/user/$(uid_of_kiosk_user)" \
+    xdotool search --onlyvisible --class "epiphany" windowactivate key F11 >/dev/null 2>&1 || \
+    warn "F11 per xdotool nicht erfolgreich. Unter Wayland ist das erwartbar."
+
+  if pgrep -u "$(uid_of_kiosk_user)" -f "epiphany|epiphany-browser|WebKitWebProcess" >/dev/null 2>&1; then
+    say "Epiphany läuft nach Teststart."
+  else
+    err "Epiphany läuft nicht. Ausgabe:"
+    cat /tmp/mosque-epiphany-test.log || true
+  fi
+
+  systemctl start mosque-kiosk-watchdog.timer >/dev/null 2>&1 || true
+}
+
+full_setup() {
+  need_root
+  ensure_dirs
+  cleanup_old_kiosk_install
+
+  {
+    echo "===== $(date -Is) Full Setup Trixie gestartet ====="
+    echo "User: $KIOSK_USER"
+    echo "Home: $KIOSK_HOME"
+    echo "Client: $REPO_CLIENT_DIR (sonst $ZIP_PATH)"
+  } >> "$LOG_DIR/setup.log"
+
+  install_base_packages
+  install_browser
+  enable_ssh
+  enable_vnc
+  install_tailscale
+  deploy_client
+  create_web_service
+  create_kiosk_start_script
+  create_kiosk_service
+  create_desktop_autostart
+  create_watchdog
+  create_nightly_reboot
+  disable_desktop_disturbances
+  enable_services
+  validate_kiosk
+
+  echo
+  say "Full Kiosk Setup abgeschlossen."
+  echo "Teste jetzt am besten:"
+  echo "  sudo ./setup-kiosk.sh  -> Menüpunkt 5 Epiphany Teststart"
+  echo "  sudo systemctl restart mosque-kiosk"
+  echo "  sudo reboot"
+}
+
+status_menu() {
+  validate_kiosk
+  network_test ""
+}
+
+main_menu() {
+  need_root
+  while true; do
+    echo
+    echo "========================================"
+    echo " Mosque Raspberry Pi Kiosk Setup"
+    echo " Raspberry Pi OS Trixie 64-bit Desktop"
+    echo "========================================"
+    echo "User:       $KIOSK_USER"
+    echo "Client:     $REPO_CLIENT_DIR (sonst $ZIP_PATH)"
+    echo "Ziel:       $APP_DIR"
+    echo
+    echo "1) Full Kiosk Setup ausführen"
+    echo "2) Nur Netzwerk konfigurieren"
+    echo "3) Status anzeigen"
+    echo "4) Kiosk Diagnose"
+    echo "5) Epiphany Teststart"
+    echo "6) Beenden"
+    read -r -p "Auswahl [1-6]: " choice
+
+    case "$choice" in
+      1) full_setup; pause ;;
+      2) network_menu ;;
+      3) status_menu; pause ;;
+      4) kiosk_diagnose; pause ;;
+      5) epiphany_teststart; pause ;;
+      6) exit 0 ;;
+      *) warn "Ungültige Auswahl." ;;
+    esac
+  done
+}
+
+main_menu

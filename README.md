@@ -1,0 +1,157 @@
+# MosqueScreen
+
+Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt beliebig viele Displays, die jeweils auf einem Raspberry Pi 4 oder 5 im Kiosk-Modus laufen.
+
+![Display mit Demo-Daten](docs/display.jpg)
+
+## Funktionen
+
+- Tägliche Gebetszeiten nach Diyanet-Orts-ID, Countdown bis zur nächsten Gebetszeit, gregorianisches und Hidschri-Datum
+- Wetter, Lauftext und Ankündigung
+- Türkisch und Deutsch, Wechsel alle 18 Sekunden
+- Mehrere Moscheen pro Server, jeweils mit eigenen Titeln, Texten und Farben
+- Zeigt bei Verbindungsausfall die zuletzt geladenen Daten
+- Kiosk-Setup mit Autostart, Watchdog und nächtlichem Neustart
+
+## Aufbau
+
+```text
+client/    Display-Seite (HTML/JS/CSS, ohne Build-Schritt)
+server/    PHP-API, Super-Admin (/admin) und Client-Panel (/panel), SQLite
+kiosk/     Setup-Skript für den Raspberry Pi
+docs/      API-Referenz
+```
+
+```text
+Raspberry Pi (client/ in Epiphany)  --HTTP-->  Server (PHP + SQLite)  -->  Gebetszeiten, Hidschri, Wetter
+```
+
+## Server starten
+
+### Mit Docker
+
+```bash
+git clone https://github.com/MikailGtheG/MosqueScreen.git
+cd MosqueScreen
+cp .env.example .env
+nano .env                       # ADMIN_EMAIL und ADMIN_PASSWORD setzen
+sudo docker compose up -d --build
+```
+
+### Ohne Docker
+
+```bash
+sudo apt install php-cli php-sqlite3 php-curl php-mbstring
+cd server
+ADMIN_EMAIL="ich@example.com" ADMIN_PASSWORD="ein-langes-passwort" \
+  php -S 0.0.0.0:8080 -t public public/index.php
+```
+
+| Adresse | Zweck |
+|---|---|
+| `http://localhost:8080/admin` | Super-Admin: Clients, Benutzer, Zuweisungen |
+| `http://localhost:8080/panel` | Client-Panel: Texte, Titel, Farben |
+| `http://localhost:8080/health` | Statusprüfung |
+| `http://localhost:5173` | Display zum Testen (nur Docker) |
+
+Der erste Super-Admin entsteht beim ersten Zugriff aus `ADMIN_EMAIL` und `ADMIN_PASSWORD`. Gibt es bereits einen, werden beide Werte ignoriert. Ein Standardpasswort gibt es nicht.
+
+Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor.
+
+### Einstellungen
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | leer | Erster Super-Admin, Passwort mindestens 8 Zeichen |
+| `WEATHER_API_KEY` | leer | Globaler OpenWeather-Key, pro Client überschreibbar |
+| `WEATHER_CITY` | `Duisburg,DE` | Wetter-Stadt des ersten Clients |
+| `LOCATION_ID` | `11007` | Diyanet-Orts-ID des ersten Clients (11007 = Duisburg) |
+| `APP_TIMEZONE` | `Europe/Berlin` | Zeitzone |
+| `CORS_ORIGIN` | `*` | Erlaubte Herkunft für API-Aufrufe |
+| `DB_PATH` | `server/data/app.db` | Pfad zur SQLite-Datei |
+
+## Raspberry Pi einrichten
+
+Voraussetzung: Raspberry Pi 4 oder 5 mit Raspberry Pi OS Trixie (64 Bit, Desktop) und automatischer Anmeldung.
+
+1. Auf X11 umstellen: `sudo raspi-config`, dann *Advanced Options → Wayland → X11*, danach neu starten. Unter Wayland schaltet das Skript Epiphany nicht zuverlässig in den Vollbildmodus.
+2. Setup starten:
+
+   ```bash
+   git clone https://github.com/MikailGtheG/MosqueScreen.git
+   cd MosqueScreen
+   sudo ./kiosk/setup-kiosk.sh
+   ```
+
+3. Menüpunkt 1 wählen. Das Skript fragt Server-URL, Client-ID und Startsprache ab.
+4. Neu starten.
+
+Das Skript installiert außerdem SSH, VNC und Tailscale. Tailscale lässt sich direkt anmelden:
+
+```bash
+TAILSCALE_AUTHKEY="tskey-..." sudo -E ./kiosk/setup-kiosk.sh
+```
+
+### Aktualisieren
+
+```bash
+cd MosqueScreen
+git pull
+sudo ./kiosk/setup-kiosk.sh    # Menüpunkt 1, vorhandene Werte mit Enter übernehmen
+```
+
+Die vorherige Version bleibt als `/opt/mosque-client.backup.<Zeitstempel>` erhalten.
+
+### Dienste und Logs
+
+| Dienst | Aufgabe |
+|---|---|
+| `mosque-client-web.service` | Liefert das Display auf Port 5173 aus |
+| `mosque-kiosk.service` | Startet Epiphany im Vollbild |
+| `mosque-kiosk-watchdog.timer` | Prüft alle 2 Minuten, startet nach 5 Fehlern in Folge neu |
+| `mosque-nightly-reboot.timer` | Neustart um 03:00 Uhr |
+
+Logs liegen in `/var/log/mosque-kiosk/`. Menüpunkt 4 des Skripts zeigt eine vollständige Diagnose.
+
+## Display konfigurieren
+
+`client/config.json`, auf dem Pi `/opt/mosque-client/config.json`:
+
+```json
+{
+  "apiBase": "https://api.example.com",
+  "clientId": "moschee-duisburg",
+  "lang": "tr",
+  "assetVersion": "2026-12-25-1"
+}
+```
+
+- `clientId` ist der Slug des Clients aus dem Super-Admin.
+- `assetVersion` bei jeder Änderung an CSS oder JS erhöhen. Laufende Displays laden dann innerhalb einer Minute neu.
+- Zum Testen lassen sich Werte per URL überschreiben: `?client=...&lang=de&apiBase=...`
+
+**Auflösung:** Das Layout ist für 4K (3840 × 2160) ausgelegt. Bei 1920 × 1080 werden Inhalte abgeschnitten.
+
+## Entwicklung
+
+```bash
+cd server
+export DB_PATH=/tmp/mosquescreen-test.db    # nie gegen die produktive Datenbank testen
+php scripts/validate_assignments.php
+php scripts/validate_simple_content.php
+php scripts/validate_weather_translation.php
+```
+
+`theme-runtime.js` liegt in `client/assets/` und `server/public/panel/theme-assets/` und muss in beiden Ordnern identisch sein. Die CI prüft das.
+
+Die API ist in [docs/API.md](docs/API.md) beschrieben.
+
+## Sicherheit
+
+`server/data/app.db` enthält Benutzer, Passwort-Hashes, Sitzungen und API-Keys. Diese Datei und `.env` stehen in `.gitignore` und gehören nie ins Repository.
+
+## Datenquellen und Marken
+
+Gebetszeiten: [ezanvakti.emushaf.net](https://ezanvakti.emushaf.net), Hidschri-Datum: [Aladhan](https://aladhan.com), Wetter: [OpenWeather](https://openweathermap.org).
+
+Das DITIB-Logo in `client/assets/logo.png` gehört seinem Rechteinhaber. Für andere Moscheen die Datei ersetzen.
