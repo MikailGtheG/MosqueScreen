@@ -109,6 +109,23 @@ return [
         return ok(theme_for_client_id((int)$id));
     }],
 
+    // Geräte und Fernupdate
+    ['POST', '/device/checkin', fn() => data(device_checkin(bearer_token(), request_json()))],
+    ['GET', '/devices', function () {
+        require_super_admin();
+        return data(['devices'=>all_devices(), 'latest_version'=>latest_release()]);
+    }],
+    ['PUT', '/devices/{id}', function ($id) {
+        require_super_admin();
+        update_device(find_device_or_fail((int)$id), request_json());
+        return ok();
+    }],
+    ['DELETE', '/devices/{id}', function ($id) {
+        require_super_admin();
+        db()->prepare('DELETE FROM devices WHERE id=:id')->execute([':id'=>find_device_or_fail((int)$id)['id']]);
+        return ok();
+    }],
+
     // Benutzer, nur Super-Admin
     ['GET', '/users', function () {
         require_super_admin();

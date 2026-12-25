@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const clientId = Number(params.get('client_id') || params.get('clientId') || 0);
-  const token = localStorage.getItem('MD_PANEL_TOKEN') || '';
+  const token = localStorage.getItem('MD_TOKEN') || localStorage.getItem('MD_PANEL_TOKEN') || '';
   let currentTheme = {};
   let saveTimer = null;
   let flashTimer = null;

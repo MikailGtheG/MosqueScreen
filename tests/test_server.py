@@ -36,6 +36,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             today = dt.datetime.now(ZoneInfo("Europe/Berlin")).date()
             body = [{"MiladiTarihKisa": (today + dt.timedelta(i)).strftime("%d.%m.%Y"), "HicriTarihKisa": "16.7.1448",
                      "Imsak": "06:33", "Gunes": "08:30", "Ogle": "12:38", "Ikindi": "14:16", "Aksam": "16:35", "Yatsi": "18:19"} for i in range(-2, 28)]
+        elif self.path.startswith("/repos"):
+            body = {"tag_name": "v1.2.0", "assets": [{"name": "manifest.json.sig"}]}
         else:
             body = {"main": {"temp": 5}, "weather": [{"description": "clear sky"}]}
         self.send_response(200)
@@ -63,7 +65,7 @@ class ServerTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.db = os.path.join(self.dir.name, "app.db")
         self.env = os.environ | {"DB_PATH": self.db, "ADMIN_EMAIL": ADMIN[0], "ADMIN_PASSWORD": ADMIN[1], "WEATHER_API_KEY": "test", "PHP_CLI_SERVER_WORKERS": "4",
-                                 "PRAYERTIMES_API_URL": f"http://127.0.0.1:{UPSTREAM_PORT}/vakitler", "WEATHER_API_URL": f"http://127.0.0.1:{UPSTREAM_PORT}/wetter"}
+                                 "PRAYERTIMES_API_URL": f"http://127.0.0.1:{UPSTREAM_PORT}/vakitler", "WEATHER_API_URL": f"http://127.0.0.1:{UPSTREAM_PORT}/wetter", "RELEASES_API_URL": f"http://127.0.0.1:{UPSTREAM_PORT}/repos"}
         Upstream.hang = False
         Upstream.release.clear()
         self.upstream = http.server.ThreadingHTTPServer(("127.0.0.1", UPSTREAM_PORT), Upstream)

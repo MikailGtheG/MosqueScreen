@@ -21,6 +21,7 @@ function env_int(string $key, int $default): int {
 // Für Tests auf einen lokalen Ersatzserver umlenkbar
 define('PRAYERTIMES_API_URL', rtrim(env_string('PRAYERTIMES_API_URL', 'https://ezanvakti.emushaf.net/vakitler'), '/'));
 define('WEATHER_API_URL', env_string('WEATHER_API_URL', 'https://api.openweathermap.org/data/2.5/weather'));
+define('RELEASES_API_URL', rtrim(env_string('RELEASES_API_URL', 'https://api.github.com/repos'), '/'));
 
 function db_path(): string { return env_string('DB_PATH', __DIR__ . '/data/app.db'); }
 function global_weather_api_key(): string { return env_string('WEATHER_API_KEY', ''); }

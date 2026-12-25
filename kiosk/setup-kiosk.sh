@@ -12,10 +12,15 @@
 
 set -Eeuo pipefail
 
-APP_DIR="/opt/mosque-client"
+APP_ROOT="/opt/mosque"
+APP_DIR="${APP_ROOT}/current"
+OLD_APP_DIR="/opt/mosque-client"
+LIB_DIR="/usr/local/lib/mosque-kiosk"
+CONFIG_DIR="/etc/mosque-kiosk"
+UPDATER_STATE="/var/lib/mosque-updater"
+UPDATER_USER="mosque-update"
 APP_PORT="5173"
 APP_URL="http://localhost:${APP_PORT}"
-ZIP_NAME="client.zip"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_CLIENT_DIR="$(dirname "$SCRIPT_DIR")/client"
 LOG_DIR="/var/log/mosque-kiosk"
@@ -29,7 +34,6 @@ KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6 || true)"
 if [[ -z "${KIOSK_HOME}" || ! -d "${KIOSK_HOME}" ]]; then
   KIOSK_HOME="/home/${KIOSK_USER}"
 fi
-ZIP_PATH="${KIOSK_HOME}/${ZIP_NAME}"
 
 say() { echo -e "\033[1;32m[OK]\033[0m $*"; }
 info() { echo -e "\033[1;34m[INFO]\033[0m $*"; }
@@ -66,11 +70,11 @@ cleanup_old_kiosk_install() {
   local stamp
   stamp="$(date +%Y%m%d-%H%M%S)"
 
-  for t in mosque-kiosk-watchdog.timer mosque-nightly-reboot.timer; do
+  for t in mosque-kiosk-watchdog.timer mosque-nightly-reboot.timer mosque-updater.timer; do
     systemctl disable --now "$t" >/dev/null 2>&1 || true
   done
 
-  for s in mosque-kiosk.service mosque-client-web.service mosque-kiosk-watchdog.service mosque-nightly-reboot.service; do
+  for s in mosque-updater.service mosque-kiosk.service mosque-client-web.service mosque-kiosk-watchdog.service mosque-nightly-reboot.service; do
     systemctl stop "$s" >/dev/null 2>&1 || true
     systemctl disable "$s" >/dev/null 2>&1 || true
   done
@@ -100,7 +104,7 @@ cleanup_old_kiosk_install() {
 install_base_packages() {
   info "Installiere Basis-Pakete für Trixie..."
   apt_install \
-    unzip python3 curl wget ca-certificates gnupg lsb-release \
+    python3 openssh-client curl wget ca-certificates gnupg lsb-release \
     network-manager libglib2.0-bin xdotool x11-utils x11-xserver-utils unclutter \
     procps iproute2 dnsutils net-tools psmisc
 
@@ -165,66 +169,38 @@ install_tailscale() {
 }
 
 deploy_client() {
-  info "Deploye Client nach ${APP_DIR}..."
-  # Quelle: client/ aus dem geklonten Repo, sonst client.zip im Home-Verzeichnis.
-  local source=""
-  if [[ -f "${REPO_CLIENT_DIR}/index.html" ]]; then
-    source="repo"
-  elif [[ -f "$ZIP_PATH" ]]; then
-    source="zip"
-  else
-    err "Kein Client gefunden: weder ${REPO_CLIENT_DIR} noch ${ZIP_PATH}"
-    return 1
-  fi
+  [[ -f "${REPO_CLIENT_DIR}/index.html" ]] || { err "Client nicht gefunden: ${REPO_CLIENT_DIR}. Bitte das Skript aus dem geklonten Repo starten."; return 1; }
+  id "$UPDATER_USER" >/dev/null 2>&1 || useradd --system --home-dir "$UPDATER_STATE" --shell /usr/sbin/nologin "$UPDATER_USER"
 
-  local old_config=""
-  if [[ -d "$APP_DIR" ]]; then
-    local backup
-    backup="${APP_DIR}.backup.$(date +%Y%m%d-%H%M%S)"
-    info "Alte Client-Version wird gesichert: ${backup}"
-    mv "$APP_DIR" "$backup"
-    [[ -f "${backup}/config.json" ]] && old_config="${backup}/config.json"
-  fi
-
-  mkdir -p "$APP_DIR"
-  if [[ "$source" == "repo" ]]; then
-    cp -r "${REPO_CLIENT_DIR}/." "$APP_DIR/"
-    configure_client "$old_config"
-  else
-    unzip -q "$ZIP_PATH" -d "$APP_DIR"
-  fi
-
-  if [[ ! -f "${APP_DIR}/index.html" ]]; then
-    local first_dir
-    first_dir="$(find "$APP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
-    if [[ -n "$first_dir" && -f "${first_dir}/index.html" ]]; then
-      shopt -s dotglob
-      mv "${first_dir}"/* "$APP_DIR"/
-      rmdir "$first_dir" || true
-      shopt -u dotglob
-    fi
-  fi
-
-  if [[ ! -f "${APP_DIR}/index.html" ]]; then
-    err "index.html nicht gefunden."
-    find "$APP_DIR" -maxdepth 3 -type f | sed 's/^/  /'
-    return 1
-  fi
-
-  chown -R "$KIOSK_USER":"$KIOSK_USER" "$APP_DIR"
-  chmod -R u+rwX,go+rX "$APP_DIR"
-
-  say "Client installiert (Quelle: ${source})."
+  local old_config="" release
   if [[ -f "${APP_DIR}/config.json" ]]; then
-    info "config.json:"
-    sed 's/^/  /' "${APP_DIR}/config.json"
+    old_config="$(readlink -f "${APP_DIR}/config.json")"
+  elif [[ -f "${OLD_APP_DIR}/config.json" ]]; then
+    old_config="${OLD_APP_DIR}/config.json"
   fi
+
+  release="${APP_ROOT}/releases/setup-$(date +%Y%m%d-%H%M%S)"
+  info "Installiere Client nach ${release}..."
+  mkdir -p "$release"
+  cp -R "${REPO_CLIENT_DIR}/." "$release/"
+  configure_client "$release" "$old_config"
+  chmod -R u+rwX,go+rX "$release"
+  chown -R "$UPDATER_USER":"$UPDATER_USER" "$APP_ROOT"
+
+  # In einem Schritt umschalten, die vorherige Version bleibt liegen.
+  ln -sfn "$release" "${APP_ROOT}/current.neu"
+  mv -T "${APP_ROOT}/current.neu" "$APP_DIR"
+  chown -h "$UPDATER_USER":"$UPDATER_USER" "$APP_DIR"
+
+  say "Client installiert."
+  info "config.json:"
+  sed 's/^/  /' "${APP_DIR}/config.json"
 }
 
 # Fragt apiBase, clientId und lang ab. Vorgabe ist die bisherige Konfiguration auf diesem Pi.
 configure_client() {
-  local defaults="${1:-}"
-  [[ -n "$defaults" ]] || defaults="${APP_DIR}/config.json"
+  local release="$1" defaults="${2:-}"
+  [[ -n "$defaults" ]] || defaults="${release}/config.json"
   local api_base client_id lang input
   api_base="$(json_value "$defaults" apiBase)"
   client_id="$(json_value "$defaults" clientId)"
@@ -234,12 +210,15 @@ configure_client() {
   read -r -p "Client-ID / Slug [${client_id}]: " input || true; client_id="${input:-$client_id}"
   read -r -p "Startsprache tr/de [${lang}]: " input || true; lang="${input:-$lang}"
 
-  python3 - "${APP_DIR}/config.json" "$api_base" "$client_id" "$lang" <<'PY'
-import json, sys
-path, api, client, lang = sys.argv[1:]
+  python3 - "$release" "$api_base" "$client_id" "$lang" <<'PY'
+import json, sys, time
+release, api, client, lang = sys.argv[1:]
+path = release + "/config.json"
+with open(release + "/version.json", encoding="utf-8") as f:
+    version = json.load(f)["version"]
 with open(path, encoding="utf-8") as f:
     cfg = json.load(f)
-cfg.update(apiBase=api, clientId=client, lang=lang)
+cfg.update(apiBase=api, clientId=client, lang=lang, assetVersion=f"{version}-{int(time.time())}")
 with open(path, "w", encoding="utf-8") as f:
     json.dump(cfg, f, ensure_ascii=False, indent=2)
     f.write("\n")
@@ -251,6 +230,7 @@ json_value() {
 }
 
 create_web_service() {
+  install -D -m 755 "${SCRIPT_DIR}/webserver.py" "${LIB_DIR}/webserver.py"
   cat >/etc/systemd/system/mosque-client-web.service <<EOF
 [Unit]
 Description=Mosque Display Local Web Server
@@ -261,8 +241,7 @@ Wants=network-online.target
 Type=simple
 User=${KIOSK_USER}
 Group=${KIOSK_USER}
-WorkingDirectory=${APP_DIR}
-ExecStart=/usr/bin/python3 -m http.server ${APP_PORT}
+ExecStart=/usr/bin/python3 -I ${LIB_DIR}/webserver.py ${APP_DIR} ${APP_PORT}
 Restart=always
 RestartSec=3
 StandardOutput=append:${LOG_DIR}/web.log
@@ -441,6 +420,7 @@ gsettings set org.gnome.Epiphany ask-for-default false >/dev/null 2>&1 || true
 log "Starte Epiphany NORMAL ohne Spezialparameter: \$BROWSER \$APP_URL"
 "\$BROWSER" "\$APP_URL" >> "\$LOG_FILE" 2>&1 &
 BPID=\$!
+touch "\$STATE_DIR/browser-start"
 
 sleep 8
 ensure_fullscreen || log "WARN: Vollbild nicht erreicht. Läuft die Sitzung unter X11?"
@@ -452,7 +432,15 @@ fi
 
 log "Epiphany läuft mit PID \$BPID. Warte auf Prozessende."
 # Im Hintergrund prüfen, damit ein Browserabsturz sofort zum Neustart führt.
-(while sleep 30; do ensure_fullscreen || true; done) 9>&- &
+# Nach einem zurückgenommenen Update verlangt der Updater einen frischen Browser.
+(while sleep 30; do
+  if [[ "${APP_ROOT}/restart-browser" -nt "\$STATE_DIR/browser-start" ]]; then
+    log "Browser-Neustart nach zurückgenommenem Update."
+    kill "\$BPID" >/dev/null 2>&1 || true
+    exit 0
+  fi
+  ensure_fullscreen || true
+done) 9>&- &
 MONITOR=\$!
 trap 'kill "\$MONITOR" >/dev/null 2>&1 || true' EXIT
 wait "\$BPID"
@@ -622,6 +610,64 @@ EOF
   say "Entschärfter Watchdog erstellt."
 }
 
+create_updater() {
+  install -D -m 755 "${SCRIPT_DIR}/updater.py" "${LIB_DIR}/updater.py"
+  install -d -m 755 "$CONFIG_DIR"
+  [[ -f "${CONFIG_DIR}/updater.json" ]] || echo '{}' > "${CONFIG_DIR}/updater.json"
+  if [[ -f "${SCRIPT_DIR}/allowed_signers" ]]; then
+    install -m 644 "${SCRIPT_DIR}/allowed_signers" "${CONFIG_DIR}/allowed_signers"
+  else
+    warn "kiosk/allowed_signers fehlt. Das Gerät meldet sich, installiert aber keine Updates (siehe README, Fernupdate)."
+  fi
+
+  cat >/etc/systemd/system/mosque-updater.service <<EOF
+[Unit]
+Description=MosqueScreen Fernupdate
+After=network-online.target mosque-client-web.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=${UPDATER_USER}
+Group=${UPDATER_USER}
+ExecStart=/usr/bin/python3 -I ${LIB_DIR}/updater.py ${CONFIG_DIR}/updater.json
+StateDirectory=mosque-updater
+StateDirectoryMode=0700
+ReadWritePaths=${APP_ROOT}
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+EOF
+
+  cat >/etc/systemd/system/mosque-updater.timer <<EOF
+[Unit]
+Description=MosqueScreen Fernupdate alle 10 Minuten
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=60
+Unit=mosque-updater.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  say "Fernupdate eingerichtet."
+}
+
+show_device_code() {
+  local code
+  code="$(python3 -c 'import json,hashlib,sys; h=hashlib.sha256(json.load(open(sys.argv[1]))["token"].encode()).hexdigest().upper(); print(h[:4]+"-"+h[4:8])' "${UPDATER_STATE}/state.json" 2>/dev/null || true)"
+  if [[ -n "$code" ]]; then
+    info "Gerätecode: ${code}  (in der Verwaltung unter Geräte vergleichen und bestätigen)"
+  else
+    warn "Noch kein Gerätecode. Er entsteht beim ersten Kontakt mit dem Server."
+  fi
+}
+
 create_nightly_reboot() {
   cat >/etc/systemd/system/mosque-nightly-reboot.service <<EOF
 [Unit]
@@ -685,6 +731,9 @@ enable_services() {
   systemctl enable mosque-kiosk.service
   systemctl enable --now mosque-kiosk-watchdog.timer
   systemctl enable --now mosque-nightly-reboot.timer
+  systemctl restart mosque-client-web.service
+  systemctl enable --now mosque-updater.timer
+  systemctl start mosque-updater.service || warn "Erste Meldung an den Server fehlgeschlagen. Der Pi versucht es alle 10 Minuten erneut."
 
   # Nicht blockierend starten.
   systemctl start --no-block mosque-kiosk.service || warn "Kiosk-Service konnte nicht angestoßen werden."
@@ -705,7 +754,7 @@ validate_kiosk() {
     systemctl is-active --quiet "$s" && say "$s aktiv" || warn "$s nicht aktiv"
   done
 
-  for t in mosque-kiosk-watchdog.timer mosque-nightly-reboot.timer; do
+  for t in mosque-kiosk-watchdog.timer mosque-nightly-reboot.timer mosque-updater.timer; do
     systemctl is-enabled --quiet "$t" && say "$t enabled" || warn "$t nicht enabled"
     systemctl is-active --quiet "$t" && say "$t aktiv" || warn "$t nicht aktiv"
   done
@@ -715,6 +764,8 @@ validate_kiosk() {
   grep -qE 'pkill.*epiphany|killall.*epiphany' "$WATCHDOG_SCRIPT" && warn "Watchdog killt Epiphany aggressiv" || say "Watchdog ohne aggressives Epiphany-Killing"
 
   systemctl is-active --quiet ssh && say "SSH aktiv" || warn "SSH nicht aktiv"
+
+  show_device_code
 
   echo
   info "VNC Status:"
@@ -985,7 +1036,7 @@ full_setup() {
     echo "===== $(date -Is) Full Setup Trixie gestartet ====="
     echo "User: $KIOSK_USER"
     echo "Home: $KIOSK_HOME"
-    echo "Client: $REPO_CLIENT_DIR (sonst $ZIP_PATH)"
+    echo "Client: $REPO_CLIENT_DIR"
   } >> "$LOG_DIR/setup.log"
 
   install_base_packages
@@ -999,6 +1050,7 @@ full_setup() {
   create_kiosk_service
   create_desktop_autostart
   create_watchdog
+  create_updater
   create_nightly_reboot
   create_logrotate
   disable_desktop_disturbances
@@ -1027,7 +1079,7 @@ main_menu() {
     echo " Raspberry Pi OS Trixie 64-bit Desktop"
     echo "========================================"
     echo "User:       $KIOSK_USER"
-    echo "Client:     $REPO_CLIENT_DIR (sonst $ZIP_PATH)"
+    echo "Client:     $REPO_CLIENT_DIR"
     echo "Ziel:       $APP_DIR"
     echo
     echo "1) Full Kiosk Setup ausführen"

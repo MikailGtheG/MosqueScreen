@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 function db(): PDO {
     static $pdo = null;
@@ -17,7 +17,8 @@ function db(): PDO {
     // Im Normalbetrieb zwei Lesezugriffe, geschrieben wird nur bei Bedarf.
     if (schema_version($db) < SCHEMA_VERSION) {
         in_write_transaction($db, function () use ($db) {
-            if (schema_version($db) < SCHEMA_VERSION) migrate($db);
+            if (schema_version($db) < 1) migrate_to_1($db);
+            if (schema_version($db) < 2) migrate_to_2($db);
         });
     }
     if (!has_active_super_admin($db)) {
@@ -51,7 +52,7 @@ function add_missing_columns(PDO $db, string $table, array $columns): void {
 }
 
 /** Legt eine neue Datenbank an oder hebt eine Datenbank ohne Versionsnummer auf Version 1. */
-function migrate(PDO $db): void {
+function migrate_to_1(PDO $db): void {
     $db->exec("CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         email TEXT UNIQUE,
@@ -123,7 +124,26 @@ function migrate(PDO $db): void {
         $db->prepare('INSERT INTO clients (name,slug,location_id,weather_city,ticker_text,display_title_top,created_at,updated_at) VALUES (:name,:slug,:loc,:city,:name,:name,:now,:now)')
             ->execute([':name'=>APP_NAME, ':slug'=>DEFAULT_CLIENT_SLUG, ':loc'=>default_location_id(), ':city'=>default_weather_city(), ':now'=>now_iso()]);
     }
-    $db->exec('PRAGMA user_version = ' . SCHEMA_VERSION);
+    $db->exec('PRAGMA user_version = 1');
+}
+
+/** Geräte für das Fernupdate. */
+function migrate_to_2(PDO $db): void {
+    $db->exec("CREATE TABLE devices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        token_hash TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL,
+        client_slug TEXT NOT NULL,
+        approved INTEGER NOT NULL DEFAULT 0,
+        version TEXT NOT NULL,
+        status TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        target_version TEXT NULL,
+        install_now INTEGER NOT NULL DEFAULT 0,
+        approval INTEGER NOT NULL DEFAULT 0,
+        last_seen TEXT NOT NULL
+    )");
+    $db->exec('PRAGMA user_version = 2');
 }
 
 /** Übernimmt den Text aus der früheren Tabelle announcements. Die Tabelle selbst bleibt unangetastet. */

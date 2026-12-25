@@ -17,11 +17,13 @@ jobs:
       - name: PHP-Syntax
         run: find server -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Server-Tests
-        run: python3 tests/test_server.py
+        run: |
+          python3 tests/test_server.py
+          python3 tests/test_update.py UpdateTest
       - name: JavaScript-Syntax
         run: find client server/public -name '*.js' -print0 | xargs -0 -n1 node --check
-      - name: Kiosk-Skript
-        run: bash -n kiosk/setup-kiosk.sh && shellcheck -S error kiosk/setup-kiosk.sh
+      - name: Shell-Skripte
+        run: shellcheck -S error kiosk/setup-kiosk.sh tools/release.sh
       - name: theme-runtime.js in Client und Panel identisch
         run: cmp client/assets/theme-runtime.js server/public/panel/theme-assets/theme-runtime.js
       - name: Display-Tests

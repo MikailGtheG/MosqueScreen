@@ -50,11 +50,11 @@ function http_json(string $url): ?array {
     $timeout = is_web_request() ? 4 : 20;
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_TIMEOUT=>$timeout, CURLOPT_CONNECTTIMEOUT=>min($timeout, 5), CURLOPT_FOLLOWLOCATION=>true, CURLOPT_HTTPHEADER=>['Accept: application/json']]);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_TIMEOUT=>$timeout, CURLOPT_CONNECTTIMEOUT=>min($timeout, 5), CURLOPT_FOLLOWLOCATION=>true, CURLOPT_USERAGENT=>'MosqueScreen', CURLOPT_HTTPHEADER=>['Accept: application/json']]);
         $raw = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
         if ($raw === false || $code >= 400) return null;
     } else {
-        $ctx = stream_context_create(['http'=>['timeout'=>$timeout, 'header'=>'Accept: application/json']]);
+        $ctx = stream_context_create(['http'=>['timeout'=>$timeout, 'header'=>"Accept: application/json\r\nUser-Agent: MosqueScreen"]]);
         $raw = @file_get_contents($url, false, $ctx);
         if ($raw === false) return null;
     }

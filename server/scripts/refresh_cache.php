@@ -10,3 +10,5 @@ foreach ($clients as $client) {
     if (!isset(prayer_batch_for_client($client)[today()])) fwrite(STDERR, "Keine Gebetszeiten für heute: {$client['slug']}\n");
     get_weather_for_client($client);
 }
+
+latest_release();

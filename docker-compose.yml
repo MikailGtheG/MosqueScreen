@@ -16,6 +16,7 @@ services:
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Berlin}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       TRUST_PROXY: ${TRUST_PROXY:-}
+      UPDATE_REPO: ${UPDATE_REPO:-MikailGtheG/MosqueScreen}
 
   # Holt Gebetszeiten und Wetter im Voraus, damit Displays nie auf Fremd-APIs warten.
   refresh:

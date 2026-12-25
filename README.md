@@ -11,14 +11,17 @@ Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt belie
 - Türkisch und Deutsch, Wechsel alle 18 Sekunden
 - Mehrere Moscheen pro Server, jeweils mit eigenen Titeln, Texten und Farben
 - Läuft bei Verbindungsausfall mit den gespeicherten Gebetszeiten der nächsten Wochen weiter
+- Verwaltung für Handy und Rechner
 - Kiosk-Setup mit Autostart, Watchdog und nächtlichem Neustart
+- Signiertes Fernupdate mit automatischer Rückkehr zur alten Version
 
 ## Aufbau
 
 ```text
 client/    Display-Seite (HTML/JS/CSS, ohne Build-Schritt)
 server/    PHP-API, Super-Admin (/admin) und Client-Panel (/panel), SQLite
-kiosk/     Setup-Skript für den Raspberry Pi
+kiosk/     Setup-Skript, lokaler Webserver und Updater für den Raspberry Pi
+tools/     Release-Skript
 tests/     Server- und Display-Tests
 docs/      API-Referenz
 ```
@@ -50,8 +53,8 @@ ADMIN_EMAIL="ich@example.com" ADMIN_PASSWORD="ein-langes-passwort" \
 
 | Adresse | Zweck |
 |---|---|
-| `http://localhost:8080/admin` | Super-Admin: Clients, Benutzer, Zuweisungen |
-| `http://localhost:8080/panel` | Client-Panel: Texte, Titel, Farben |
+| `http://localhost:8080/admin` | Super-Admin: Moscheen, Benutzer, Geräte |
+| `http://localhost:8080/panel` | Für Verwalter: Texte, Titel, Farben |
 | `http://localhost:8080/health` | Statusprüfung |
 | `http://localhost:5173` | Display zum Testen (nur Docker) |
 
@@ -61,7 +64,7 @@ Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor. Setze da
 
 ### Daten aktualisieren
 
-`server/scripts/refresh_cache.php` holt Gebetszeiten mit Hidschri-Datum und Wetter im Voraus. Docker startet das Skript automatisch alle 5 Minuten. Ohne Docker übernimmt das ein Cronjob desselben Benutzers, unter dem PHP läuft:
+`server/scripts/refresh_cache.php` holt Gebetszeiten mit Hidschri-Datum, Wetter und die neueste Display-Version im Voraus. Docker startet das Skript automatisch alle 5 Minuten. Ohne Docker übernimmt das ein Cronjob desselben Benutzers, unter dem PHP läuft:
 
 ```cron
 */5 * * * * cd /pfad/zu/MosqueScreen/server && WEATHER_API_KEY="..." php scripts/refresh_cache.php
@@ -80,6 +83,7 @@ Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor. Setze da
 | `APP_TIMEZONE` | `Europe/Berlin` | Zeitzone |
 | `CORS_ORIGIN` | `*` | Erlaubte Herkunft für API-Aufrufe |
 | `TRUST_PROXY` | leer | `1`, wenn der Server nur über einen Reverse Proxy erreichbar ist. Sonst zählt das Login-Limit alle Besucher als eine Adresse |
+| `UPDATE_REPO` | `MikailGtheG/MosqueScreen` | GitHub-Repo mit den Releases |
 | `DB_PATH` | `server/data/app.db` | Pfad zur SQLite-Datei |
 
 ## Raspberry Pi einrichten
@@ -104,15 +108,46 @@ Das Skript installiert außerdem SSH, VNC und Tailscale. Tailscale lässt sich d
 TAILSCALE_AUTHKEY="tskey-..." sudo -E ./kiosk/setup-kiosk.sh
 ```
 
-### Aktualisieren
+Am Ende zeigt das Skript einen Gerätecode. Vergleiche ihn in der Verwaltung unter *Geräte* und bestätige das Gerät. Erst danach nimmt es am Fernupdate teil.
+
+### Fernupdate
+
+**Einmalig: Schlüssel anlegen**, auf deinem eigenen Rechner und bevor du die Geräte einrichtest:
+
+```bash
+tools/release.sh init
+git add kiosk/allowed_signers
+git commit -m "Öffentlicher Release-Schlüssel"
+git push
+```
+
+Der private Schlüssel liegt danach in `~/.config/mosquescreen/release_key`. Bewahre eine Kopie sicher auf. Geht er verloren, musst du auf jedem Gerät per SSH einen neuen öffentlichen Schlüssel einspielen.
+
+**Neue Version veröffentlichen**, von `main` und mit der [GitHub CLI](https://cli.github.com):
+
+```bash
+tools/release.sh 1.2.0
+```
+
+**Freigeben:** In der Verwaltung unter *Geräte* zuerst ein Gerät auswählen, danach alle anderen. Installiert wird nachts zwischen 2 und 3 Uhr oder auf Wunsch sofort.
+
+So läuft es auf dem Gerät ab:
+
+1. Der Pi meldet sich alle 10 Minuten beim Server und fragt nach einer Freigabe. Offene Ports braucht er nicht.
+2. Er lädt das Release von GitHub und prüft Signatur, Version und Prüfsumme. Der Server kann nur Versionen freigeben, aber keinen eigenen Code verteilen.
+3. Er schaltet um und wartet bis zu 5 Minuten, ob der Browser mit der neuen Version Gebetszeiten zeigt. Wenn nicht, kommt die alte Version zurück, und die Verwaltung zeigt den Grund.
+
+Das Fernupdate betrifft nur das Display (`client/`). Der Updater läuft ohne Root-Rechte.
+
+### Kiosk-Skript und Systemdienste aktualisieren
+
+Per SSH, zum Beispiel über Tailscale:
 
 ```bash
 cd MosqueScreen
 git pull
 sudo ./kiosk/setup-kiosk.sh    # Menüpunkt 1, vorhandene Werte mit Enter übernehmen
 ```
-
-Die vorherige Version bleibt als `/opt/mosque-client.backup.<Zeitstempel>` erhalten.
 
 ### Dienste und Logs
 
@@ -122,12 +157,13 @@ Die vorherige Version bleibt als `/opt/mosque-client.backup.<Zeitstempel>` erhal
 | `mosque-kiosk.service` | Startet Epiphany im Vollbild |
 | `mosque-kiosk-watchdog.timer` | Prüft alle 2 Minuten, startet nach 5 Fehlern in Folge neu |
 | `mosque-nightly-reboot.timer` | Neustart um 03:00 Uhr |
+| `mosque-updater.timer` | Meldet das Gerät alle 10 Minuten und installiert freigegebene Updates |
 
-Logs liegen in `/var/log/mosque-kiosk/`. Menüpunkt 4 des Skripts zeigt eine vollständige Diagnose.
+Logs liegen in `/var/log/mosque-kiosk/`, die des Updaters zeigt `journalctl -u mosque-updater`. Menüpunkt 4 des Skripts zeigt eine vollständige Diagnose.
 
 ## Display konfigurieren
 
-`client/config.json`, auf dem Pi `/opt/mosque-client/config.json`:
+`client/config.json`, auf dem Pi `/opt/mosque/current/config.json`:
 
 ```json
 {
@@ -138,8 +174,8 @@ Logs liegen in `/var/log/mosque-kiosk/`. Menüpunkt 4 des Skripts zeigt eine vol
 }
 ```
 
-- `clientId` ist der Slug des Clients aus dem Super-Admin.
-- `assetVersion` bei jeder Änderung an CSS oder JS erhöhen. Laufende Displays laden dann innerhalb einer Minute neu.
+- `clientId` ist die Kennung der Moschee aus der Verwaltung.
+- Ändert sich `assetVersion`, laden laufende Displays innerhalb einer Minute neu. Setup und Fernupdate setzen den Wert selbst.
 - Zum Testen lassen sich Werte per URL überschreiben: `?client=...&lang=de&apiBase=...`
 
 **Auflösung:** Das Layout ist für 4K (3840 × 2160) entworfen und skaliert auf kleinere 16:9-Bildschirme bis 1366 × 768 mit.
@@ -149,7 +185,8 @@ Logs liegen in `/var/log/mosque-kiosk/`. Menüpunkt 4 des Skripts zeigt eine vol
 ## Entwicklung
 
 ```bash
-python3 tests/test_server.py        # braucht nur PHP und Python
+python3 tests/test_server.py              # braucht nur PHP und Python
+python3 tests/test_update.py UpdateTest   # Fernupdate, braucht zusätzlich ssh-keygen
 
 pip install playwright && playwright install chromium
 python3 tests/test_display.py       # simuliert unter anderem Yatsı, Mitternacht und Verbindungsausfälle

@@ -2,19 +2,19 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Display-Design · Panel</title>
-  <link rel="stylesheet" href="/panel/theme-assets/style.css?v=server-theme-1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>MosqueScreen Farben</title>
+  <link rel="stylesheet" href="/panel/theme-assets/style.css?v=2">
 </head>
 <body class="theme-body">
   <main class="theme-shell">
     <section class="theme-card" id="theme-app">
       <div class="theme-head">
         <div>
-          <h1>Display-Design</h1>
-          <p class="theme-muted">Client: <strong id="theme-client-label">lädt...</strong></p>
+          <h1>Farben</h1>
+          <p class="theme-muted"><strong id="theme-client-label">lädt...</strong></p>
         </div>
-        <a class="theme-link" href="/panel">Zurück</a>
+        <a class="theme-link" href="/panel" onclick="if (history.length > 1) { history.back(); return false; }">Zurück</a>
       </div>
 
       <div class="theme-preview">
@@ -40,10 +40,10 @@
       </details>
 
       <p id="theme-status" class="success" hidden></p>
-      <p class="theme-muted small">Server-Speicher für diesen Client. Keine PIN nötig, Login im Panel reicht.</p>
+      <p class="theme-muted small">Änderungen werden sofort gespeichert und erscheinen nach etwa 10 Sekunden auf dem Display.</p>
     </section>
   </main>
   <script src="/panel/theme-assets/theme-runtime.js?v=server-theme-1"></script>
-  <script src="/panel/theme-assets/theme-panel.js?v=server-theme-1"></script>
+  <script src="/panel/theme-assets/theme-panel.js?v=2"></script>
 </body>
 </html>

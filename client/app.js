@@ -344,6 +344,16 @@ async function checkVersion() {
   } catch (_) {}
 }
 
+// Meldet dem lokalen Webserver, dass diese Version Gebetszeiten zeigt. Der Updater prüft das nach einem Update.
+let ownVersion = null;
+async function reportAlive() {
+  try {
+    ownVersion ??= (await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).version;
+    const rendered = document.querySelectorAll('.prayer-card').length === 6 && !$('next-main').hidden;
+    await fetch(`/_alive?v=${encodeURIComponent(ownVersion)}&rendered=${rendered ? 1 : 0}`, { cache: 'no-store' });
+  } catch (_) {}
+}
+
 async function refreshAll() {
   await loadServerTheme();
   await loadDisplay();
@@ -353,7 +363,8 @@ setInterval(tick, 1000);
 tick();
 setTimeout(() => { toggleLang(); setInterval(toggleLang, 18_000); }, 18_000);
 window.addEventListener('load', updateTickerSpeed);
-loadConfig().then(refreshAll);
+loadConfig().then(refreshAll).then(reportAlive);
+setInterval(reportAlive, 30_000);
 setInterval(() => once('version', checkVersion), 10_000);
 setInterval(refreshAll, 5 * 60_000); // Wetter und Zeitplan
 setInterval(checkAssetVersion, 60_000);

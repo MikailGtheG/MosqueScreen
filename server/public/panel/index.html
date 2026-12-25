@@ -1,19 +1,20 @@
-<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Client-Panel · Mosque Display</title><style>
-:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#111b20;color:#eef6f6}body{margin:0}.wrap{max-width:1000px;margin:0 auto;padding:28px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px}.card{background:#18262d;border:1px solid #31505d;border-radius:18px;padding:18px;margin:16px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}label{display:block;font-size:13px;color:#bdd0d6;margin:8px 0}input,textarea,select{width:100%;box-sizing:border-box;border-radius:12px;border:1px solid #3a5a67;background:#0f1b20;color:#fff;padding:10px;margin-top:4px}button{border:0;border-radius:12px;padding:10px 14px;background:#2fc18c;color:#08251a;font-weight:700;cursor:pointer;margin:4px 6px 4px 0}.hidden{display:none}.muted{color:#a8bbc2;font-size:13px}.msg{min-height:24px;color:#ffd166}.check{display:flex;gap:8px;align-items:center}.check input{width:auto;margin:0}@media(max-width:800px){.grid{grid-template-columns:1fr}}
-</style></head><body><div class="wrap"><div class="top"><div><h1>Client-Panel</h1><p class="muted">Lauftext und eine einfache Ankündigung für deine Moschee pflegen.</p></div><button id="logout" class="hidden">Logout</button></div><div id="msg" class="msg"></div>
-<section id="login" class="card"><h2>Login</h2><form id="loginForm"><label>E-Mail<input id="email" autocomplete="username"></label><label>Passwort<input id="password" type="password" autocomplete="current-password"></label><button>Einloggen</button></form></section>
-<section id="app" class="hidden"><div class="card"><h2>Mein Client</h2><label>Client auswählen<select id="clientSelect"></select></label><p id="clientInfo" class="muted"></p><button id="themeBtn" type="button">Design anpassen</button></div><section class="card"><h2>Inhalte bearbeiten</h2><form id="contentForm"><div class="grid"><label>Oberer Display-Titel<input id="displayTitleTop" placeholder="z. B. DITIB Zentralmoschee"></label><label>Unterer Display-Titel<input id="displayTitleBottom" placeholder="z. B. Duisburg Marxloh"></label></div><label>Lauftext / Ticker<textarea id="tickerText" rows="4" placeholder="Text, der unten durchläuft"></textarea></label><label>Ankündigung<textarea id="announcementText" rows="6" placeholder="Eine kurze Ankündigung für die Anzeige"></textarea></label><label class="check"><input id="announcementActive" type="checkbox"> <span>Ankündigung anzeigen</span></label><button>Speichern</button></form></section></section></div>
-<script>
-let token=localStorage.getItem('MD_PANEL_TOKEN')||'', clients=[], clientId=null; const $=id=>document.getElementById(id); const esc=s=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); const msg=(t,ok=true)=>{$('msg').textContent=t;$('msg').style.color=ok?'#ffd166':'#ff6b6b'};
-async function api(path,opt={}){const r=await fetch('/api'+path,{...opt,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||d.error||'Fehler');return d}
-function show(x){$('login').classList.toggle('hidden',x);$('app').classList.toggle('hidden',!x);$('logout').classList.toggle('hidden',!x)}
-$('loginForm').onsubmit=async e=>{e.preventDefault();try{const d=await api('/auth/login',{method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value})}); token=d.token; localStorage.setItem('MD_PANEL_TOKEN',token); show(true); await load()}catch(err){msg(err.message,false)}};
-$('logout').onclick=async()=>{try{await api('/auth/logout',{method:'POST'})}catch{} localStorage.removeItem('MD_PANEL_TOKEN'); location.reload()};
-async function load(){const d=await api('/my-client'); clients=d.clients||[]; if(!clients.length){msg('Diesem Benutzer ist kein Client zugewiesen.',false);return} $('clientSelect').innerHTML=clients.map(c=>`<option value="${c.id}">${esc(c.name)} (${esc(c.slug)})</option>`).join(''); clientId=clientId||clients[0].id; $('clientSelect').value=clientId; renderInfo(); await loadContent()}
-function renderInfo(){const c=clients.find(x=>x.id==clientId);$('clientInfo').textContent=c?`Slug: ${c.slug} · Location-ID: ${c.location_id} · Wetter: ${c.weather_city}`:''}
-$('clientSelect').onchange=async()=>{clientId=Number($('clientSelect').value);renderInfo();await loadContent()};
-$('themeBtn').onclick=()=>{ if(clientId) location.href='/panel/theme?client_id='+encodeURIComponent(clientId); };
-async function loadContent(){const d=await api('/my-client-content?client_id='+clientId);const c=d.content||{};$('displayTitleTop').value=c.display_title_top||'';$('displayTitleBottom').value=c.display_title_bottom||'';$('tickerText').value=c.ticker_text||'';$('announcementText').value=c.announcement_text||'';$('announcementActive').checked=!!c.announcement_active;msg('')}
-$('contentForm').onsubmit=async e=>{e.preventDefault();try{await api('/my-client-content',{method:'PUT',body:JSON.stringify({client_id:clientId,display_title_top:$('displayTitleTop').value,display_title_bottom:$('displayTitleBottom').value,ticker_text:$('tickerText').value,announcement_text:$('announcementText').value,announcement_active:$('announcementActive').checked})});await loadContent();msg('Gespeichert')}catch(err){msg(err.message,false)}};
-(async()=>{if(token){try{show(true);await load()}catch{show(false)}}})();
-</script></body></html>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#061326">
+  <title>MosqueScreen Anzeige bearbeiten</title>
+  <link rel="stylesheet" href="/assets/ui.css?v=1">
+</head>
+<body data-title="Anzeige bearbeiten" data-subtitle="Lauftext und Ankündigung deiner Moschee">
+  <main id="login" class="login" hidden></main>
+  <div id="app" hidden>
+    <header class="bar"><span id="mark"></span><strong>Anzeige bearbeiten</strong><button type="button" id="logout">Abmelden</button></header>
+    <main class="page" id="view"></main>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/assets/ui.js?v=1"></script>
+  <script src="/panel/panel.js?v=1"></script>
+</body>
+</html>

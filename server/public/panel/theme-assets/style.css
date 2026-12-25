@@ -960,3 +960,19 @@ body::before {
     .theme-field { grid-template-columns: 1fr 64px; }
     .theme-field input[type="color"] { width: 64px; }
 }
+
+/* Vorschau bleibt beim Scrollen durch die Farben sichtbar */
+.theme-preview {
+    position: sticky;
+    top: 8px;
+    z-index: 5;
+}
+
+@media (max-width: 520px) {
+    .theme-head { flex-direction: row; }
+    .theme-head .theme-link { width: auto; }
+    .theme-preview { padding: 10px 12px; }
+    .theme-preview-title { display: none; }
+    .theme-preview-row { padding: 8px 12px; font-size: 1.1rem; }
+    .theme-preview-ticker { margin-top: 8px; padding: 6px 12px; }
+}

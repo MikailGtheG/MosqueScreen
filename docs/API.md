@@ -74,6 +74,17 @@ DELETE /api/users/{id}/clients/{client_id}
 
 Ein leeres `weather_api_key` behält den gespeicherten Key, `"clear_weather_api_key": true` löscht ihn.
 
+## Geräte
+
+```http
+POST   /api/device/checkin   Meldung eines Raspberry Pi, Token erzeugt der Pi selbst
+GET    /api/devices          super_admin, enthält auch latest_version
+PUT    /api/devices/{id}     {"name", "approved", "target_version", "install_now"}
+DELETE /api/devices/{id}
+```
+
+`target_version: null` bricht eine Freigabe ab. Unbestätigte Geräte und ältere Versionen lehnt der Server ab.
+
 ## Fehler
 
 ```json
