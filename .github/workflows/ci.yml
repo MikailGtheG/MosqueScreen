@@ -23,7 +23,7 @@ jobs:
       - name: JavaScript-Syntax
         run: find client server/public -name '*.js' -print0 | xargs -0 -n1 node --check
       - name: Shell-Skripte
-        run: shellcheck -S error kiosk/setup-kiosk.sh tools/release.sh
+        run: shellcheck -S error kiosk/setup-kiosk.sh kiosk/upgrade.sh tools/release.sh
       - name: theme-runtime.js in Client und Panel identisch
         run: cmp client/assets/theme-runtime.js server/public/panel/theme-assets/theme-runtime.js
       - name: Display-Tests

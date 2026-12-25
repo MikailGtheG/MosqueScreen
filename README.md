@@ -139,15 +139,16 @@ So läuft es auf dem Gerät ab:
 
 Das Fernupdate betrifft nur das Display (`client/`). Der Updater läuft ohne Root-Rechte.
 
-### Kiosk-Skript und Systemdienste aktualisieren
+### Ältere Installationen umstellen
 
-Per SSH, zum Beispiel über Tailscale:
+`kiosk/upgrade.sh` bringt Pis ohne Fernupdate auf den Stand von `main`. Server-URL, Client-ID und Sprache bleiben erhalten. Voraussetzung: Der Server läuft schon mit der neuen Version, und `kiosk/allowed_signers` ist eingecheckt.
 
 ```bash
-cd MosqueScreen
-git pull
-sudo ./kiosk/setup-kiosk.sh    # Menüpunkt 1, vorhandene Werte mit Enter übernehmen
+bash kiosk/upgrade.sh pi@giris pi@salon    # vom eigenen Rechner, nacheinander per SSH
+sudo bash upgrade.sh                       # oder direkt auf dem Pi
 ```
+
+Zeigt das Display danach innerhalb von 5 Minuten keine Gebetszeiten, stellt das Skript die vorherige Version wieder her und bricht ab. Dasselbe Skript aktualisiert später auch Kiosk-Skript und Systemdienste, die das Fernupdate nicht anfasst.
 
 ### Dienste und Logs
 

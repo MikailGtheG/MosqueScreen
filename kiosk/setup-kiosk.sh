@@ -29,7 +29,7 @@ WATCHDOG_SCRIPT="/usr/local/bin/mosque-kiosk-watchdog"
 KIOSK_START_SCRIPT="/usr/local/bin/mosque-kiosk-start"
 KIOSK_LOCK="/tmp/mosque-kiosk.lock"
 
-KIOSK_USER="${SUDO_USER:-${USER:-pi}}"
+KIOSK_USER="${KIOSK_USER:-${SUDO_USER:-${USER:-pi}}}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6 || true)"
 if [[ -z "${KIOSK_HOME}" || ! -d "${KIOSK_HOME}" ]]; then
   KIOSK_HOME="/home/${KIOSK_USER}"
@@ -1065,6 +1065,25 @@ full_setup() {
   echo "  sudo reboot"
 }
 
+# Für kiosk/upgrade.sh: ohne Rückfragen, lässt SSH, VNC und Tailscale unverändert.
+upgrade_setup() {
+  need_root
+  ensure_dirs
+  # Pakete zuerst, damit ein Fehler dabei die laufende Anzeige nicht berührt.
+  apt_install python3 curl openssh-client libglib2.0-bin xdotool x11-utils x11-xserver-utils unclutter logrotate
+  cleanup_old_kiosk_install
+  deploy_client
+  create_web_service
+  create_kiosk_start_script
+  create_kiosk_service
+  create_desktop_autostart
+  create_watchdog
+  create_updater
+  create_nightly_reboot
+  create_logrotate
+  enable_services
+}
+
 status_menu() {
   validate_kiosk
   network_test ""
@@ -1102,4 +1121,8 @@ main_menu() {
   done
 }
 
-main_menu
+case "${1:-}" in
+  "") main_menu ;;
+  --upgrade) upgrade_setup ;;
+  *) err "Unbekannte Option: $1"; exit 1 ;;
+esac
