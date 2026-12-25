@@ -2,14 +2,18 @@
 const view = $('view');
 const FIELDS = ['announcement_text', 'ticker_text', 'display_title_top', 'display_title_bottom'];
 let clients = [];
-let isSuper = false;
+let me = null;
 
 async function openApp(user) {
   $('mark').innerHTML = STAR;
-  isSuper = user.role === 'super_admin';
+  me = user;
   try { clients = (await api('/my-client')).clients; }
   catch (error) { view.innerHTML = `<p class="note bad">${esc(error.message)}</p>`; return; }
-  if (!clients.length) { view.innerHTML = '<p class="empty">Dir ist noch keine Moschee zugewiesen. Bitte wende dich an den Super-Admin.</p>'; return; }
+  if (!clients.length) {
+    view.innerHTML = '<p class="empty">Dir ist noch keine Moschee zugewiesen. Bitte wende dich an den Super-Admin.</p>';
+    view.append(passwordSection(me));
+    return;
+  }
   let last = 0;
   try { last = Number(localStorage.getItem('MD_LAST_CLIENT')); } catch { /* ohne Speicher weiter */ }
   await edit((clients.find(c => c.id === last) || clients[0]).id);
@@ -21,7 +25,7 @@ async function edit(id) {
   try { c = (await api('/my-client-content?client_id=' + id)).content; }
   catch (error) { toast(error.message, true); return; }
   try { localStorage.setItem('MD_LAST_CLIENT', id); } catch { /* ohne Speicher weiter */ }
-  view.innerHTML = `${isSuper ? '<a class="back" href="/admin">Verwaltung</a>' : ''}
+  view.innerHTML = `${me.role === 'super_admin' ? '<a class="back" href="/admin">Verwaltung</a>' : ''}
     ${clients.length > 1 ? `<label class="field" style="margin-bottom:28px"><span>Moschee</span><select id="clientSelect">${clients.map(x => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : `<div class="head"><h1>${esc(c.name)}</h1></div>`}
     <form><fieldset><legend>Ankündigung</legend>
       <label class="field"><span>Text</span><textarea name="announcement_text" rows="4" placeholder="Zum Beispiel: Freitagsgebet 13:30 Uhr">${esc(c.announcement_text)}</textarea></label>
@@ -37,13 +41,14 @@ async function edit(id) {
   const changed = () => JSON.stringify(values()) !== saved;
   const refresh = () => { save.disabled = !changed(); save.textContent = changed() ? 'Speichern' : 'Gespeichert'; };
   form.addEventListener('input', refresh);
-  window.onbeforeunload = event => { if (form.isConnected && changed()) event.preventDefault(); };
+  window.onbeforeunload = event => { if (session.token && form.isConnected && changed()) event.preventDefault(); };
   form.onsubmit = async event => {
     event.preventDefault();
     const now = values();
     if (await run(save, () => api('/my-client-content', 'PUT', { client_id: id, ...now }), 'Gespeichert. Gleich auf dem Display zu sehen.')) saved = JSON.stringify(now);
     refresh();
   };
+  view.append(passwordSection(me));
   const select = $('clientSelect');
   if (select) select.onchange = () => {
     if (changed() && !confirm('Änderungen verwerfen?')) { select.value = id; return; }

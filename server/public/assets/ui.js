@@ -89,6 +89,25 @@ function showLogin(message = '') {
   };
 }
 
+// Eigenes Passwort ändern, als aufklappbarer Bereich am Ende einer Seite
+function passwordSection(user) {
+  const box = document.createElement('details');
+  box.className = 'remove';
+  box.innerHTML = `<summary>Mein Passwort ändern</summary><form style="gap:16px"><input name="username" type="email" value="${esc(user.email)}" autocomplete="username" hidden>
+    <label class="field"><span>Bisheriges Passwort</span><input name="current" type="password" autocomplete="current-password" required></label>
+    <label class="field"><span>Neues Passwort</span><input name="next" type="password" autocomplete="new-password" minlength="8" required><small>Mindestens 8 Zeichen. Auf anderen Geräten wirst du abgemeldet.</small></label>
+    <div class="actions"><button>Passwort ändern</button></div></form>`;
+  const form = box.querySelector('form');
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (await run(event.submitter, () => api('/me/password', 'PUT', { current_password: form.current.value, new_password: form.next.value }), 'Passwort geändert')) {
+      form.reset();
+      box.open = false;
+    }
+  };
+  return box;
+}
+
 async function logout() {
   try { await api('/auth/logout', 'POST'); } catch { /* Sitzung war schon beendet */ }
   session.token = '';

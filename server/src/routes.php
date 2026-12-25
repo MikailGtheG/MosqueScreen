@@ -54,6 +54,7 @@ return [
     }],
     ['POST', '/auth/logout', function () { require_user(); logout_current(); return ok(); }],
     ['GET', '/me', fn() => data(['user'=>user_payload(require_user())])],
+    ['PUT', '/me/password', function () { change_own_password(require_user(), request_json()); return ok(); }],
 
     // Öffentlich, für die Displays
     ['GET', '/display/{slug}', fn($slug) => data(display_payload_for_client(active_client_or_fail($slug)))],

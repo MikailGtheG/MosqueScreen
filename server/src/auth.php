@@ -53,7 +53,7 @@ function login_buckets(string $login): array {
     ];
 }
 
-function login_or_fail(string $login, string $password): array {
+function login_or_fail(string $login, string $password, string $message = 'E-Mail oder Passwort ist falsch.', int $status = 401): array {
     $buckets = login_buckets($login);
     $since = time() - LOGIN_WINDOW_SECONDS;
     $count = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE bucket=:b AND attempted_at > :since');
@@ -74,7 +74,7 @@ function login_or_fail(string $login, string $password): array {
         foreach (array_keys($buckets) as $bucket) {
             db()->prepare('INSERT INTO login_attempts (bucket, attempted_at) VALUES (:b,:now)')->execute([':b'=>$bucket, ':now'=>time()]);
         }
-        fail(401, 'invalid_credentials', 'E-Mail oder Passwort ist falsch.');
+        fail($status, 'invalid_credentials', $message);
     }
 
     db()->prepare('DELETE FROM login_attempts WHERE bucket=:b OR attempted_at <= :since')->execute([':b'=>array_key_first($buckets), ':since'=>$since]);
@@ -183,6 +183,14 @@ function update_user(array $user, array $input): void {
     unique_or_fail(fn() => db()->prepare('UPDATE users SET email=:email, username=:email, role=:role, is_active=:active, password_hash=COALESCE(:hash, password_hash), updated_at=:now WHERE id=:id')
         ->execute([':email'=>$email, ':role'=>$role, ':active'=>$active, ':hash'=>$hash, ':now'=>now_iso(), ':id'=>$id]), 'E-Mail existiert bereits.');
     if ($hash !== null || !$active) revoke_other_sessions($id);
+}
+
+/** Eigenes Passwort ändern. Das bisherige zählt wie eine Anmeldung, samt Limit für Fehlversuche. */
+function change_own_password(array $user, array $input): void {
+    login_or_fail((string)$user['email'], (string)($input['current_password'] ?? ''), 'Das bisherige Passwort ist falsch.', 403);
+    db()->prepare('UPDATE users SET password_hash=:hash, updated_at=:now WHERE id=:id')
+        ->execute([':hash'=>password_hash_or_fail($input['new_password'] ?? ''), ':now'=>now_iso(), ':id'=>(int)$user['id']]);
+    revoke_other_sessions((int)$user['id']);
 }
 
 function delete_user(array $user): void {

@@ -114,7 +114,7 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("weather_api_key", data["client"])
 
     def test_pages_and_unknown_paths(self):
-        for path in ("/admin", "/panel/", "/panel/theme", "/panel/theme-assets/style.css", "/health", "/api/health"):
+        for path in ("/admin", "/panel/", "/panel/theme", "/panel/theme-assets/theme-runtime.js", "/assets/ui.css", "/panel/theme.js", "/health", "/api/health"):
             self.assertEqual(call("GET", path)[0], 200, path)
         self.assertEqual(call("GET", "/api/gibt-es-nicht")[0], 404)
         self.assertEqual(call("GET", "/api/display/unbekannt"), (404, {"error": "client_not_found"}))
@@ -171,6 +171,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(call("GET", "/api/me", token=token)[0], 401)
         self.assertEqual(call("PUT", "/api/users/1", {"password": "neues-passwort"}, admin)[0], 200)
         self.assertEqual(call("GET", "/api/me", token=admin)[0], 200)
+
+        # Verwalter ändern ihr Passwort selbst, aber nur mit dem bisherigen
+        token, second = self.login("user@example.test", "passwort-2"), self.login("user@example.test", "passwort-2")
+        change = lambda current, new: call("PUT", "/api/me/password", {"current_password": current, "new_password": new}, token)[0]
+        self.assertEqual((change("falsch", "passwort-3"), change("passwort-2", "kurz"), change("passwort-2", "passwort-3")), (403, 422, 200))
+        self.assertEqual((call("GET", "/api/me", token=token)[0], call("GET", "/api/me", token=second)[0]), (200, 401))
+        self.login("user@example.test", "passwort-3")
 
         status, error = call("PUT", f"/api/users/{uid}", {"email": ADMIN[0]}, admin)
         self.assertEqual((status, error["message"]), (422, "E-Mail existiert bereits."))

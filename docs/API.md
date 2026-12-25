@@ -27,6 +27,7 @@ GET /api/version/{slug}
 POST /api/auth/login     {"email": "...", "password": "..."}
 POST /api/auth/logout
 GET  /api/me
+PUT  /api/me/password    {"current_password": "...", "new_password": "..."}
 ```
 
 ## Inhalte (`client_admin` und `super_admin`)

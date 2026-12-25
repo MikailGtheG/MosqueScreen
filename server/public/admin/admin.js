@@ -117,7 +117,7 @@ async function userPage(id) {
     view.innerHTML = `<a class="back" href="#/benutzer">Benutzer</a><div class="head"><h1 style="overflow-wrap:anywhere">${isNew ? 'Neuer Benutzer' : esc(u.email)}</h1></div>
       <form><fieldset><legend>Zugang</legend>
         ${field('E-Mail', 'email', u.email, 'type="email" autocomplete="off" autocapitalize="none" required')}
-        ${field(isNew ? 'Passwort' : 'Neues Passwort', 'password', '', `type="password" autocomplete="new-password" minlength="8" ${isNew ? 'required' : ''}`, isNew ? 'Mindestens 8 Zeichen' : 'Leer lassen, um es zu behalten. Ein neues Passwort meldet den Benutzer überall ab.')}
+        ${u.id === me.id ? '' : field(isNew ? 'Passwort' : 'Neues Passwort', 'password', '', `type="password" autocomplete="new-password" minlength="8" ${isNew ? 'required' : ''}`, isNew ? 'Mindestens 8 Zeichen' : 'Leer lassen, um es zu behalten. Ein neues Passwort meldet den Benutzer überall ab.')}
         <label class="field"><span>Rolle</span><select name="role"><option value="client_admin">Verwalter, nur zugewiesene Moscheen</option><option value="super_admin">Super-Admin, darf alles</option></select></label>
         ${isNew ? '' : check('Zugang aktiv', 'is_active', u.is_active)}</fieldset>
       <fieldset id="assigned"><legend>Moscheen</legend><div>${clients.map(c => check(esc(c.name), 'client_ids', u.client_ids.includes(c.id), c.id)).join('') || '<p class="muted">Lege zuerst eine Moschee an.</p>'}</div></fieldset>
@@ -130,10 +130,11 @@ async function userPage(id) {
     form.onsubmit = async event => {
       event.preventDefault();
       const body = { email: form.email.value.trim(), role: form.role.value, client_ids: [...form.querySelectorAll('[name=client_ids]:checked')].map(x => Number(x.value)) };
-      if (form.password.value) body.password = form.password.value;
+      if (form.password?.value) body.password = form.password.value;
       if (!isNew) body.is_active = form.is_active.checked;
       if (await run(event.submitter, () => api('/users' + (isNew ? '' : '/' + u.id), isNew ? 'POST' : 'PUT', body), 'Gespeichert')) go('#/benutzer');
     };
+    if (!isNew && u.id === me.id) view.append(passwordSection(me));
     if (!isNew && u.id !== me.id) removeButton('Benutzer löschen', `${u.email} löschen?`, '/users/' + u.id, '#/benutzer', 'Benutzer gelöscht');
   };
 }

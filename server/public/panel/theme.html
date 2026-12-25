@@ -3,47 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#061326">
   <title>MosqueScreen Farben</title>
-  <link rel="stylesheet" href="/panel/theme-assets/style.css?v=2">
+  <link rel="stylesheet" href="/assets/ui.css?v=2">
 </head>
-<body class="theme-body">
-  <main class="theme-shell">
-    <section class="theme-card" id="theme-app">
-      <div class="theme-head">
-        <div>
-          <h1>Farben</h1>
-          <p class="theme-muted"><strong id="theme-client-label">lädt...</strong></p>
-        </div>
-        <a class="theme-link" href="/panel" onclick="if (history.length > 1) { history.back(); return false; }">Zurück</a>
-      </div>
-
-      <div class="theme-preview">
-        <div class="theme-preview-title">Live-Vorschau</div>
-        <div class="theme-preview-row"><span>Gebetszeit</span><strong>20:45</strong></div>
-        <div class="theme-preview-ticker">Lauftext Vorschau</div>
-      </div>
-
-      <form id="theme-form" class="theme-form"></form>
-
-      <div class="theme-actions">
-        <button id="theme-save" class="theme-btn" type="button">Speichern</button>
-        <button id="theme-reset" class="theme-btn theme-btn-secondary" type="button">Reset</button>
-      </div>
-
-      <details class="theme-details">
-        <summary>Export / Import</summary>
-        <textarea id="theme-json" class="theme-textarea" rows="8" spellcheck="false"></textarea>
-        <div class="theme-actions">
-          <button id="theme-export" class="theme-btn theme-btn-secondary" type="button">Export</button>
-          <button id="theme-import" class="theme-btn theme-btn-secondary" type="button">Import</button>
-        </div>
-      </details>
-
-      <p id="theme-status" class="success" hidden></p>
-      <p class="theme-muted small">Änderungen werden sofort gespeichert und erscheinen nach etwa 10 Sekunden auf dem Display.</p>
-    </section>
-  </main>
-  <script src="/panel/theme-assets/theme-runtime.js?v=server-theme-1"></script>
-  <script src="/panel/theme-assets/theme-panel.js?v=2"></script>
+<body data-title="Farben anpassen" data-subtitle="Farben der Anzeige deiner Moschee">
+  <main id="login" class="login" hidden></main>
+  <div id="app" hidden>
+    <header class="bar"><span id="mark"></span><strong>Farben anpassen</strong><button type="button" id="logout">Abmelden</button></header>
+    <main class="page" id="view"></main>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/panel/theme-assets/theme-runtime.js?v=2"></script>
+  <script src="/assets/ui.js?v=2"></script>
+  <script src="/panel/theme.js?v=1"></script>
 </body>
 </html>
