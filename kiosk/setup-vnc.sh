@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Richtet VNC für den echten Bildschirm unter X11 ein. Das Display läuft dabei weiter.
 #
-#   sudo bash setup-vnc.sh
+#   sudo bash setup-vnc.sh          nur über SSH erreichbar
+#   sudo bash setup-vnc.sh --lan    direkt über IP-Adresse:5900 erreichbar, unverschlüsselt
 #
 # wayvnc kann nur Wayland und zeigt unter X11 ein graues Bild. x11vnc ersetzt es.
-# Der Zugang ist nur über SSH möglich, weil VNC selbst nicht verschlüsselt.
 set -Eeuo pipefail
 
 UNIT="/etc/systemd/system/x11vnc.service"
@@ -15,6 +15,12 @@ info() { echo -e "\033[1;34m[INFO]\033[0m $*"; }
 ok() { echo -e "\033[1;32m[OK]\033[0m $*"; }
 die() { echo -e "\033[1;31m[FEHLER]\033[0m $*" >&2; exit 1; }
 
+LAN=0
+case "${1:-}" in
+  "") ;;
+  --lan) LAN=1 ;;
+  *) die "Unbekannte Option: $1" ;;
+esac
 [[ "$EUID" -eq 0 ]] || die "Bitte als root starten: sudo bash $0"
 
 for session in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
@@ -51,11 +57,14 @@ fi
 
 # Die Zugriffsdatei steht in der Befehlszeile von Xorg. x11vnc selbst rät sie nur unzuverlässig.
 mkdir -p "$(dirname "$START")"
+scope="-localhost"
+if [[ "$LAN" == 1 ]]; then scope=""; fi
 cat >"$START" <<'EOF'
 #!/bin/sh
 auth="$(pgrep -a '^X(org|vfb)$' | sed -n 's/.* -auth \([^ ]*\).*/\1/p' | head -n1)"
-exec x11vnc -display :0 -auth "${auth:-guess}" -forever -shared -localhost -no6 -rfbport 5900 -rfbauth /etc/x11vnc.pass
+exec x11vnc -display :0 -auth "${auth:-guess}" -forever -shared @SCOPE@ -no6 -rfbport 5900 -rfbauth /etc/x11vnc.pass
 EOF
+sed -i "s/ @SCOPE@/${scope:+ $scope}/" "$START"
 chmod 755 "$START"
 
 cat >"$UNIT" <<EOF
@@ -77,10 +86,15 @@ systemctl restart x11vnc.service
 
 for _ in $(seq 15); do
   sleep 1
-  if ss -ltnp | grep -E '127\.0\.0\.1:5900.*x11vnc' >/dev/null; then
+  if ss -ltnp | grep -E ':5900 .*x11vnc' >/dev/null; then
     ok "VNC zeigt jetzt den echten Bildschirm."
-    echo "     Auf deinem Rechner:  ssh -L 5901:localhost:5900 ${SUDO_USER:-BENUTZER}@$(hostname -I 2>/dev/null | awk '{print $1}')"
-    echo "     Fenster offen lassen und im VNC-Programm öffnen:  localhost:5901"
+    address="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    if [[ "$LAN" == 1 ]]; then
+      echo "     Im VNC-Programm öffnen:  ${address}:5900"
+    else
+      echo "     Auf deinem Rechner:  ssh -L 5901:localhost:5900 ${SUDO_USER:-BENUTZER}@${address}"
+      echo "     Fenster offen lassen und im VNC-Programm öffnen:  localhost:5901"
+    fi
     exit 0
   fi
 done

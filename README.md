@@ -174,6 +174,8 @@ sudo bash kiosk/setup-vnc.sh
 
 Der Zugang geht nur über SSH: `ssh -L 5901:localhost:5900 BENUTZER@ADRESSE`, dann im VNC-Programm `localhost:5901` öffnen.
 
+Mit `sudo bash kiosk/setup-vnc.sh --lan` ist VNC direkt über `ADRESSE:5900` erreichbar. Die Übertragung ist dann unverschlüsselt, also nur in einem Netz verwenden, dem du vertraust.
+
 ### Dienste und Logs
 
 | Dienst | Aufgabe |
