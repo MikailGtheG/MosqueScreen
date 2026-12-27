@@ -150,8 +150,14 @@ class DeviceTest(test_server.ServerTest):
         while time.time() < end:
             status = self.vm.ssh("curl -s --max-time 3 http://localhost:5173/_status", check=False)
             if '"rendered": true' in status:
-                time.sleep(3)
-                return
+                reported = time.time()
+                while time.time() < reported + 45:
+                    image = self.vm.screen()
+                    if image and bright_share(image) > 0.5:
+                        print(f"\nSichtbar {time.time() - reported:.1f} s nach der Meldung der Seite", flush=True)
+                        return
+                    time.sleep(0.5)
+                break
             time.sleep(2)
         self.vm.screen("fehler")
         raise AssertionError("Keine Anzeige\n" + self.vm.ssh("journalctl -b -u mosque-display -u mosque-web -u lightdm -n 80 --no-pager; tail -n 40 /var/lib/mosque/.local/share/xorg/Xorg.0.log /var/log/mosque-kiosk/kiosk*.log; systemctl --failed --no-pager; loginctl; ps -ef | tail -n 40", check=False))
@@ -250,7 +256,7 @@ class DeviceTest(test_server.ServerTest):
         self.pack("defekt.tar.gz", REPO, broken)
 
         self.set_config("/opt/mosque-client")
-        self.vm.ssh("useradd -m genclik; apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends lightdm lightdm-gtk-greeter openbox xserver-xorg epiphany-browser dbus-user-session dbus-x11 >/dev/null;"
+        self.vm.ssh("useradd -m genclik; install -d -o genclik -g genclik /home/genclik/.config; apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends lightdm lightdm-gtk-greeter openbox xserver-xorg epiphany-browser dbus-user-session dbus-x11 >/dev/null;"
                     "mkdir -p /etc/lightdm/lightdm.conf.d; printf '[Seat:*]\\nautologin-user=genclik\\nautologin-session=openbox\\nuser-session=openbox\\n' > /etc/lightdm/lightdm.conf.d/50.conf; systemctl set-default graphical.target; systemctl restart lightdm")
         self.fetch("alt.tar.gz")
         self.vm.ssh("KIOSK_USER=genclik /root/neu/kiosk/setup-kiosk.sh --upgrade")
