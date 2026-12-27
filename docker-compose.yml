@@ -27,7 +27,7 @@ services:
       - ./server/data:/app/server/data
     environment: *server-env
 
-  # Display zum Testen im Browser. Auf dem Raspberry Pi übernimmt das kiosk/setup-kiosk.sh.
+  # Display zum Testen im Browser. Auf den Geräten übernimmt das kiosk/install.sh.
   client:
     image: python:3.12-alpine
     restart: unless-stopped

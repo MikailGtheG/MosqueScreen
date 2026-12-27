@@ -96,6 +96,9 @@ class Machine:
             self.shots += 1
             SHOTS.mkdir(parents=True, exist_ok=True)
             image.save(SHOTS / f"{self.name}-{self.shots:02}-{label}.png")
+            import base64, io  # TEMP
+            small = io.BytesIO(); image.resize((480, 270)).save(small, "JPEG", quality=60)
+            print(f"\nBILD {self.name}-{self.shots:02}-{label} {base64.b64encode(small.getvalue()).decode()}", flush=True)
         return image
 
     def stop(self):
@@ -106,7 +109,7 @@ class Machine:
 def bright_share(image):
     """Anteil der Pixel, die nicht schwarz sind."""
     small = image.resize((192, 108)).convert("L")
-    return sum(value > 24 for value in small.getdata()) / (192 * 108)
+    return sum(value > 24 for value in small.tobytes()) / (192 * 108)
 
 
 class DeviceTest(test_server.ServerTest):
@@ -151,15 +154,15 @@ class DeviceTest(test_server.ServerTest):
                 return
             time.sleep(2)
         self.vm.screen("fehler")
-        raise AssertionError("Keine Anzeige\n" + self.vm.ssh("journalctl -b -u mosque-display -u mosque-web -n 80 --no-pager; tail -n 40 /var/lib/mosque/.local/share/xorg/Xorg.0.log", check=False))
+        raise AssertionError("Keine Anzeige\n" + self.vm.ssh("journalctl -b -u mosque-display -u mosque-web -u lightdm -n 80 --no-pager; tail -n 40 /var/lib/mosque/.local/share/xorg/Xorg.0.log /var/log/mosque-kiosk/kiosk*.log; systemctl --failed --no-pager; loginctl; ps -ef | tail -n 40", check=False))
 
     def assert_only_display(self):
         image = self.vm.screen("anzeige")
         self.assertEqual(image.size, (1920, 1080))
         self.assertGreater(bright_share(image), 0.5, "Der Bildschirm ist leer")
         programs = self.vm.ssh("ps -eo comm= | sort -u").split()
-        for name in ("lightdm", "gdm3", "openbox", "epiphany", "gnome-shell", "agetty"):
-            self.assertNotIn(name, [p for p in programs if p == name and name != "agetty"])
+        for name in ("lightdm", "gdm3", "openbox", "epiphany", "gnome-shell"):
+            self.assertNotIn(name, programs)
         self.assertIn("Xorg", programs)
         # Die Tastatur am Gerät bewirkt nichts
         for keys in (["ctrl", "alt", "f2"], ["ctrl", "alt", "backspace"], ["alt", "f4"], ["ctrl", "l"]):
@@ -171,24 +174,29 @@ class DeviceTest(test_server.ServerTest):
         """Vom Neustart bis zur Anzeige darf außer Schwarz nichts zu sehen sein."""
         boot = self.vm.ssh("cat /proc/sys/kernel/random/boot_id")
         self.vm.ssh("systemctl reboot", check=False)
-        started, linux, seen = time.time(), None, []
+        started, dark, seen, steps = time.time(), False, [], []
         while time.time() < started + 150:
             image = self.vm.screen()
             if image:
                 share = bright_share(image)
-                if image.size == (1920, 1080) and linux is None and time.time() > started + 4:
-                    linux = time.time()
-                if share > 0.5 and linux:
+                step = (image.size, round(share, 3))
+                if not steps or steps[-1][1:] != step:
+                    steps.append((round(time.time() - started, 1), *step))
+                # Zuerst verschwindet die alte Anzeige, danach zählt jedes Bild
+                if share < 0.5:
+                    dark = True
+                elif dark:
                     break
-                if linux and share > 0.002:
-                    seen.append(round(share, 4))
+                if dark and share > 0.002:
+                    seen.append(step)
                     self.vm.screen("start")
-            time.sleep(0.25)
+            time.sleep(0.2)
         else:
             self.vm.screen("fehler")
-            self.fail("Nach dem Neustart erscheint keine Anzeige")
-        print(f"\nAnzeige {time.time() - started:.1f} s nach dem Neustart, Zwischenbilder: {seen}", flush=True)
-        self.assertLessEqual(len(seen), 4, "Beim Start ist etwas anderes als Schwarz zu sehen")
+            self.fail(f"Nach dem Neustart erscheint keine Anzeige: {steps}")
+        print(f"\nAnzeige {time.time() - started:.1f} s nach dem Neustart, Verlauf: {steps}", flush=True)
+        # Das BIOS der virtuellen Maschine zeigt kurz eigenen Text, bevor Debian startet
+        self.assertEqual([step for step in seen if step[0] == (1920, 1080)], [], "Beim Start ist etwas anderes als Schwarz zu sehen")
         self.vm.wait_for_ssh()
         self.assertNotEqual(self.vm.ssh("cat /proc/sys/kernel/random/boot_id"), boot)
         self.wait_for_display()
@@ -211,7 +219,7 @@ class DeviceTest(test_server.ServerTest):
 
         # VNC zeigt denselben Bildschirm
         self.vm.ssh("x11vnc -storepasswd test1234 /etc/x11vnc.pass 2>/dev/null; systemctl enable --now mosque-vnc; sleep 4")
-        self.assertIn("127.0.0.1:5900", self.vm.ssh("ss -Hltn"))
+        self.assertIn("127.0.0.1:5900", self.vm.ssh("ss -Hltn"), self.vm.ssh("journalctl -b -u mosque-vnc -n 60 --no-pager; ls -l /etc/x11vnc.pass"))
         self.assertEqual(self.vm.ssh("systemctl is-active mosque-vnc"), "active")
 
         # Abstürze: Anzeige und Xorg kommen von selbst wieder

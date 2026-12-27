@@ -1,6 +1,6 @@
 # MosqueScreen
 
-Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt beliebig viele Displays, die jeweils auf einem Raspberry Pi 4 oder 5 im Kiosk-Modus laufen.
+Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt beliebig viele Displays, die jeweils auf einem Raspberry Pi 4 oder 5 oder einem kleinen PC laufen. Die Geräte starten direkt in die Anzeige, ohne Desktop und ohne Browseroberfläche.
 
 ![Display mit Demo-Daten](docs/display.jpg)
 
@@ -12,7 +12,7 @@ Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt belie
 - Mehrere Moscheen pro Server, jeweils mit eigenen Titeln, Texten und Farben
 - Läuft bei Verbindungsausfall mit den gespeicherten Gebetszeiten der nächsten Wochen weiter
 - Verwaltung für Handy und Rechner
-- Kiosk-Setup mit Autostart, Watchdog und nächtlichem Neustart
+- Schwarzer Start direkt in die Anzeige, Neustart bei Abstürzen und jede Nacht
 - Signiertes Fernupdate mit automatischer Rückkehr zur alten Version
 
 ## Aufbau
@@ -20,14 +20,14 @@ Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt belie
 ```text
 client/    Display-Seite (HTML/JS/CSS, ohne Build-Schritt)
 server/    PHP-API, Super-Admin (/admin) und Client-Panel (/panel), SQLite
-kiosk/     Setup-Skript, lokaler Webserver und Updater für den Raspberry Pi
+kiosk/     Einrichtung, Anzeigefenster, lokaler Webserver und Updater für die Geräte
 tools/     Release-Skript
 tests/     Server- und Display-Tests
 docs/      API-Referenz
 ```
 
 ```text
-Raspberry Pi (client/ in Epiphany)  --HTTP-->  Server (PHP + SQLite)  -->  Gebetszeiten, Wetter
+Gerät (client/ in WebKitGTK)  --HTTP-->  Server (PHP + SQLite)  -->  Gebetszeiten, Wetter
 ```
 
 ## Server starten
@@ -100,34 +100,31 @@ Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor. Setze da
 | `UPDATE_REPO` | `MikailGtheG/MosqueScreen` | GitHub-Repo mit den Releases |
 | `DB_PATH` | `server/data/app.db` | Pfad zur SQLite-Datei |
 
-## Raspberry Pi einrichten
+## Gerät einrichten
 
-Läuft auf jedem Gerät mit **Debian 13 (Trixie)** gleich: Raspberry Pi 4 und 5 mit Raspberry Pi OS (64 Bit) oder ein normaler PC. Ein Desktop darf installiert sein, muss aber nicht.
+Läuft auf jedem Gerät mit **Debian 13 (Trixie)** gleich: Raspberry Pi 4 und 5 mit Raspberry Pi OS (64 Bit) oder ein normaler PC. Ein Desktop ist nicht nötig. Ist einer installiert, startet er danach nicht mehr.
 
 1. Als root anmelden: mit `sudo -i`, oder mit `su -`, wenn es kein `sudo` gibt.
-2. Setup starten:
+2. Einrichten:
 
    ```bash
    apt update && apt install -y git
    git clone https://github.com/MikailGtheG/MosqueScreen.git
    cd MosqueScreen
-   ./kiosk/setup-kiosk.sh
+   ./kiosk/install.sh
    ```
 
-3. Menüpunkt 1 wählen. Das Skript fragt Server-URL, Client-ID, Startsprache und ein VNC-Passwort ab.
-4. Neu starten.
+   Das Skript fragt Server-URL, Client-ID, Startsprache und ein VNC-Passwort ab.
+3. Neu starten.
+4. Den angezeigten Gerätecode in der Verwaltung unter *Geräte* vergleichen und das Gerät bestätigen. Erst danach nimmt es am Fernupdate teil.
 
-Die Anzeige läuft danach in einer eigenen X11-Sitzung unter dem Benutzer `mosque`, mit automatischer Anmeldung über LightDM. Wayland, der vorhandene Desktop und das eigene Benutzerkonto spielen keine Rolle. `mosque` hat kein Passwort und keine Admin-Rechte. Eine geänderte `lightdm.conf` liegt als `/etc/lightdm/lightdm.conf.vor-mosquescreen` daneben.
+Das Gerät reagiert nicht auf Tastatur und Maus. Von außen erreichbar sind nur SSH, VNC (falls eingerichtet) und Tailscale, alles andere sperrt eine Firewall.
 
-Eine ältere Installation stellst du mit denselben Schritten um, die Einstellungen werden als Vorgabe angeboten.
-
-Das Skript installiert außerdem SSH, VNC und Tailscale. Tailscale lässt sich direkt anmelden:
+Für den Zugriff von unterwegs Tailscale installieren:
 
 ```bash
-TAILSCALE_AUTHKEY="tskey-..." ./kiosk/setup-kiosk.sh
+curl -fsSL https://tailscale.com/install.sh | sh && tailscale up --ssh
 ```
-
-Am Ende zeigt das Skript einen Gerätecode. Vergleiche ihn in der Verwaltung unter *Geräte* und bestätige das Gerät. Erst danach nimmt es am Fernupdate teil.
 
 ### Fernupdate
 
@@ -152,50 +149,55 @@ tools/release.sh 1.2.0
 
 So läuft es auf dem Gerät ab:
 
-1. Der Pi meldet sich alle 10 Minuten beim Server und fragt nach einer Freigabe. Offene Ports braucht er nicht.
-2. Er lädt das Release von GitHub und prüft Signatur, Version und Prüfsumme. Der Server kann nur Versionen freigeben, aber keinen eigenen Code verteilen.
-3. Er schaltet um und wartet bis zu 5 Minuten, ob der Browser mit der neuen Version Gebetszeiten zeigt. Wenn nicht, kommt die alte Version zurück, und die Verwaltung zeigt den Grund.
+1. Das Gerät meldet sich alle 10 Minuten beim Server und fragt nach einer Freigabe. Offene Ports braucht es dafür nicht.
+2. Es lädt das Release von GitHub und prüft Signatur, Version und Prüfsumme. Der Server kann nur Versionen freigeben, aber keinen eigenen Code verteilen.
+3. Es schaltet um und wartet bis zu 5 Minuten, ob die Anzeige mit der neuen Version Gebetszeiten zeigt. Wenn nicht, kommt die alte Version zurück, und die Verwaltung zeigt den Grund.
 
 Das Fernupdate betrifft nur das Display (`client/`). Der Updater läuft ohne Root-Rechte.
 
-### Ältere Installationen umstellen
+### Bestehende Geräte umstellen
 
-`kiosk/upgrade.sh` bringt Pis ohne Fernupdate auf den Stand von `main`. Server-URL, Client-ID und Sprache bleiben erhalten. Voraussetzung: Der Server läuft schon mit der neuen Version, und `kiosk/allowed_signers` ist eingecheckt.
+`kiosk/upgrade.sh` stellt Geräte mit Desktop und Epiphany um. Server-URL, Client-ID, Sprache, Gerätecode und VNC-Passwort bleiben erhalten. Voraussetzung: Der Server läuft schon mit der neuen Version, und `kiosk/allowed_signers` ist eingecheckt.
 
 ```bash
 bash kiosk/upgrade.sh pi@giris pi@salon    # vom eigenen Rechner, nacheinander per SSH
-sudo bash upgrade.sh                       # oder direkt auf dem Pi
+sudo bash upgrade.sh                       # oder direkt auf dem Gerät
 ```
 
-Zeigt das Display danach innerhalb von 5 Minuten keine Gebetszeiten, stellt das Skript die vorherige Version wieder her und bricht ab. Dasselbe Skript aktualisiert später auch Kiosk-Skript und Systemdienste, die das Fernupdate nicht anfasst.
+Der Desktop wird zuerst nur angehalten. Zeigt die neue Anzeige innerhalb von 5 Minuten keine Gebetszeiten, stellt das Skript die vorherige Version samt Desktop wieder her. Erst nach einer erfolgreichen Prüfung wird der schwarze Start dauerhaft eingerichtet.
+
+Dasselbe Skript aktualisiert später auch Systemdienste und Anzeigefenster, die das Fernupdate nicht anfasst.
 
 ### VNC
 
-Das Setup richtet `x11vnc` für den echten Bildschirm ein. Zeigt VNC auf einem älteren Pi nur Grau, läuft dort noch `wayvnc`, das nur Wayland kann:
+VNC zeigt den echten Bildschirm, nur zum Ansehen. Bedient wird das Gerät über SSH und die Verwaltung.
 
 ```bash
-sudo bash kiosk/setup-vnc.sh
+sudo bash kiosk/install.sh vnc         # nur über SSH erreichbar
+sudo bash kiosk/install.sh vnc --lan   # direkt über ADRESSE:5900
 ```
 
-Der Zugang geht nur über SSH: `ssh -L 5901:localhost:5900 BENUTZER@ADRESSE`, dann im VNC-Programm `localhost:5901` öffnen.
-
-Mit `sudo bash kiosk/setup-vnc.sh --lan` ist VNC direkt über `ADRESSE:5900` erreichbar. Die Übertragung ist dann unverschlüsselt, also nur in einem Netz verwenden, dem du vertraust.
+Über SSH: `ssh -L 5901:localhost:5900 BENUTZER@ADRESSE`, dann im VNC-Programm `localhost:5901` öffnen. Mit `--lan` ist die Übertragung unverschlüsselt, also nur in einem Netz verwenden, dem du vertraust.
 
 ### Dienste und Logs
 
 | Dienst | Aufgabe |
 |---|---|
-| `mosque-client-web.service` | Liefert das Display auf Port 5173 aus |
-| `mosque-kiosk.service` | Startet Epiphany im Vollbild |
-| `mosque-kiosk-watchdog.timer` | Prüft alle 2 Minuten, startet nach 5 Fehlern in Folge neu |
-| `mosque-nightly-reboot.timer` | Neustart um 03:00 Uhr |
+| `mosque-display.service` | Startet Xorg und darin nur die Anzeige. Startet neu, wenn sie abstürzt oder 5 Minuten hängt |
+| `mosque-web.service` | Liefert die Seite auf `localhost:5173` aus |
+| `mosque-vnc.service` | VNC, nur zum Ansehen |
+| `mosque-firewall.service` | Erlaubt von außen nur SSH, VNC und Tailscale |
 | `mosque-updater.timer` | Meldet das Gerät alle 10 Minuten und installiert freigegebene Updates |
+| `mosque-reboot.timer` | Neustart um 03:00 Uhr |
 
-Logs liegen in `/var/log/mosque-kiosk/`, die des Updaters zeigt `journalctl -u mosque-updater`. Menüpunkt 4 des Skripts zeigt eine vollständige Diagnose.
+```bash
+sudo bash kiosk/install.sh status
+sudo journalctl -b -u mosque-display
+```
 
 ## Display konfigurieren
 
-`client/config.json`, auf dem Pi `/opt/mosque/current/config.json`:
+`client/config.json`, auf dem Gerät `/opt/mosque/current/config.json`:
 
 ```json
 {
@@ -223,6 +225,8 @@ python3 tests/test_update.py UpdateTest   # Fernupdate, braucht zusätzlich ssh-
 pip install playwright && playwright install chromium
 python3 tests/test_display.py       # simuliert unter anderem Yatsı, Mitternacht und Verbindungsausfälle
 ```
+
+`tests/test_device.py` richtet eine virtuelle Maschine mit Debian 13 ein, startet sie neu und prüft den Bildschirm. Die CI führt den Test bei jedem Push aus.
 
 Die Tests legen eigene Datenbanken an und rühren `server/data/app.db` nicht an.
 
