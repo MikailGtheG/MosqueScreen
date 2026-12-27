@@ -2,4 +2,4 @@
 # Ohne /etc/mosque-kiosk/vnc-lan ist VNC nur über SSH oder "tailscale serve" erreichbar.
 scope=-localhost
 [ ! -e /etc/mosque-kiosk/vnc-lan ] || scope=
-exec x11vnc -display :0 -auth /run/mosque-display/Xauthority -viewonly -forever -shared $scope -no6 -rfbport 5900 -rfbauth /etc/x11vnc.pass
+exec x11vnc -display :0 -auth /run/mosque-display/Xauthority -viewonly -forever -shared $scope -no6 -rfbport 5900 -rfbauth "$CREDENTIALS_DIRECTORY/password"

@@ -3,6 +3,10 @@ Description=MosqueScreen: VNC, nur zum Ansehen
 After=mosque-display.service
 
 [Service]
+# Derselbe Benutzer wie Xorg, sonst verweigert Xorg den Zugriff auf das Bild
+User=mosque
+LoadCredential=password:/etc/x11vnc.pass
+NoNewPrivileges=yes
 ExecStart=/usr/local/lib/mosque-kiosk/vnc-start
 Restart=always
 RestartSec=5

@@ -104,6 +104,8 @@ class Machine:
     def stop(self):
         self.process.kill()
         self.process.wait()
+        self.reader.close()
+        self.qmp.close()
 
 
 def bright_share(image):
@@ -225,14 +227,19 @@ class DeviceTest(test_server.ServerTest):
 
         # VNC zeigt denselben Bildschirm
         self.vm.ssh("x11vnc -storepasswd test1234 /etc/x11vnc.pass 2>/dev/null; systemctl enable --now mosque-vnc; sleep 4")
-        self.assertIn("127.0.0.1:5900", self.vm.ssh("ss -Hltn"), self.vm.ssh("journalctl -b -u mosque-vnc -n 60 --no-pager; ls -l /etc/x11vnc.pass"))
-        self.assertEqual(self.vm.ssh("systemctl is-active mosque-vnc"), "active")
+        self.assertIn("127.0.0.1:5900", self.vm.ssh("ss -Hltn"), self.vm.ssh("journalctl -b -u mosque-vnc -n 60 --no-pager"))
+        self.vm.ssh("touch /etc/mosque-kiosk/vnc-lan; systemctl restart mosque-vnc; sleep 4")
+        size, colour = self.vm.ssh("python3 /root/neu/tests/vnc_check.py $(hostname -I | cut -d' ' -f1) test1234").split()
+        print(f"VNC: {size}, blauer Anteil {colour}", flush=True)
+        self.assertEqual(size, "1920x1080")
+        self.assertGreater(float(colour), 0.5)
 
         # Abstürze: Anzeige und Xorg kommen von selbst wieder
         for victim in ("WebKitWebProces", "Xorg"):
             self.vm.ssh(f"pkill -9 {victim}")
             time.sleep(5)
             self.wait_for_display()
+            self.vm.ssh("for i in $(seq 20); do ss -Hltn | grep -q ':5900 ' && exit 0; sleep 1; done; exit 1")
         self.assertGreater(bright_share(self.vm.screen("nach-absturz")), 0.5)
 
         # Das Gerät meldet sich bei der Verwaltung
