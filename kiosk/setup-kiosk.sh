@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # setup-kiosk.sh
-# MosqueScreen Kiosk Setup für Raspberry Pi 4 und 5
-# Zielsystem: Raspberry Pi OS Trixie 64-bit Desktop
+# MosqueScreen Kiosk Setup
+# Zielsystem: Debian 13 (Trixie) auf PC und Raspberry Pi, mit oder ohne Desktop
 #
 # Start:
 #   chmod +x setup-kiosk.sh
@@ -29,7 +29,11 @@ WATCHDOG_SCRIPT="/usr/local/bin/mosque-kiosk-watchdog"
 KIOSK_START_SCRIPT="/usr/local/bin/mosque-kiosk-start"
 KIOSK_LOCK="/tmp/mosque-kiosk.lock"
 
-KIOSK_USER="${KIOSK_USER:-${SUDO_USER:-${USER:-pi}}}"
+# Eigener Benutzer nur für die Anzeige, auf jedem Gerät gleich.
+SESSION_USER="mosque"
+# Bei bestehenden Installationen gilt der Benutzer, unter dem die Anzeige schon läuft.
+KIOSK_USER="${KIOSK_USER:-$(sed -n 's/^User=//p' /etc/systemd/system/mosque-kiosk.service 2>/dev/null | head -n1)}"
+KIOSK_USER="${KIOSK_USER:-$SESSION_USER}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6 || true)"
 if [[ -z "${KIOSK_HOME}" || ! -d "${KIOSK_HOME}" ]]; then
   KIOSK_HOME="/home/${KIOSK_USER}"
@@ -43,7 +47,7 @@ pause() { read -r -p "Weiter mit Enter..." _ || true; }
 
 need_root() {
   if [[ "${EUID}" -ne 0 ]]; then
-    err "Bitte mit sudo starten: sudo ./setup-kiosk.sh"
+    err "Bitte als root starten: mit sudo, oder zuerst mit su - zu root wechseln."
     exit 1
   fi
 }
@@ -105,7 +109,9 @@ install_base_packages() {
   info "Installiere Basis-Pakete für Trixie..."
   apt_install \
     python3 openssh-client curl wget ca-certificates gnupg lsb-release \
-    network-manager libglib2.0-bin xdotool x11-utils x11-xserver-utils unclutter \
+    network-manager libglib2.0-bin xdotool x11-utils x11-xserver-utils unclutter logrotate \
+    xserver-xorg xauth lightdm lightdm-gtk-greeter openbox dbus-user-session libpam-systemd \
+    fonts-dejavu-core fonts-noto-core \
     procps iproute2 dnsutils net-tools psmisc
 
   systemctl enable --now NetworkManager || true
@@ -133,7 +139,7 @@ enable_ssh() {
 
 enable_vnc() {
   info "Richte VNC ein..."
-  bash "${SCRIPT_DIR}/setup-vnc.sh" || warn "VNC ist nicht eingerichtet. Später nachholen: sudo bash kiosk/setup-vnc.sh"
+  bash "${SCRIPT_DIR}/setup-vnc.sh" --after-reboot || warn "VNC ist nicht eingerichtet. Später nachholen: sudo bash kiosk/setup-vnc.sh"
 }
 
 install_tailscale() {
@@ -271,7 +277,12 @@ export DISPLAY="\${DISPLAY:-:0}"
 export NO_AT_BRIDGE=1
 
 detect_session_id() {
-  loginctl list-sessions --no-legend 2>/dev/null | awk -v u="\$KIOSK_USER" '\$3==u {print \$1; exit}'
+  local sid
+  for sid in \$(loginctl list-sessions --no-legend 2>/dev/null | awk -v u="\$KIOSK_USER" '\$3==u {print \$1}'); do
+    case "\$(loginctl show-session "\$sid" -p Type --value 2>/dev/null)" in
+      x11|wayland) echo "\$sid"; return ;;
+    esac
+  done
 }
 
 detect_session_type() {
@@ -707,21 +718,83 @@ EOF
   say "Log-Rotation eingerichtet."
 }
 
-disable_desktop_disturbances() {
-  info "Deaktiviere Screensaver/DPMS/Suspend soweit möglich..."
-  mkdir -p "${KIOSK_HOME}/.config/lxsession/LXDE-pi"
-  local autostart="${KIOSK_HOME}/.config/lxsession/LXDE-pi/autostart"
-  touch "$autostart"
-  grep -q "xset s off" "$autostart" || cat >>"$autostart" <<'EOF'
+# ---------------------------------------------------------------- einheitliche Sitzung
 
-@xset s off
-@xset -dpms
-@xset s noblank
-@unclutter -idle 0.5 -root
+require_debian_13() {
+  local id version
+  id="$(. /etc/os-release; echo "${ID:-}")"
+  version="$(. /etc/os-release; echo "${VERSION_ID:-}")"
+  if [[ "$version" != 13 || ( "$id" != debian && "$id" != raspbian ) ]]; then
+    err "Unterstützt wird Debian 13 (Trixie) auf PC und Raspberry Pi. Gefunden: ${id} ${version}"
+    return 1
+  fi
+}
+
+# Wechselt auf den gemeinsamen Anzeige-Benutzer. Er hat kein Passwort und keine Admin-Rechte.
+use_session_user() {
+  local old_autostart="${KIOSK_HOME}/.config/autostart/mosque-kiosk.desktop"
+  # Sonst startet die Anzeige zusätzlich im alten Benutzerkonto.
+  [[ "$KIOSK_USER" == "$SESSION_USER" || ! -f "$old_autostart" ]] || rm -f "$old_autostart"
+
+  if ! id "$SESSION_USER" >/dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash --comment "MosqueScreen Anzeige" "$SESSION_USER"
+  fi
+  KIOSK_USER="$SESSION_USER"
+  KIOSK_HOME="$(getent passwd "$SESSION_USER" | cut -d: -f6)"
+  say "Anzeige-Benutzer: ${KIOSK_USER}"
+}
+
+# Eigene X11-Sitzung mit automatischer Anmeldung. Welcher Desktop sonst installiert ist, spielt keine Rolle.
+create_session() {
+  local main=/etc/lightdm/lightdm.conf dm
+
+  mkdir -p /usr/share/xsessions /etc/lightdm/lightdm.conf.d
+  cat >/usr/share/xsessions/mosquescreen.desktop <<EOF
+[Desktop Entry]
+Name=MosqueScreen
+Comment=Anzeige für Gebetszeiten
+Exec=/usr/bin/openbox
+Type=Application
 EOF
-  chown -R "$KIOSK_USER":"$KIOSK_USER" "${KIOSK_HOME}/.config" || true
+
+  # lightdm.conf hat Vorrang vor lightdm.conf.d. Raspberry Pi OS legt dort Benutzer und Wayland fest.
+  if [[ -f "$main" ]] && grep -qE '^[[:space:]]*(autologin-|user-session|xserver-command)' "$main"; then
+    [[ -f "${main}.vor-mosquescreen" ]] || cp -p "$main" "${main}.vor-mosquescreen"
+    sed -i -E 's/^[[:space:]]*(autologin-|user-session|xserver-command)/#&/' "$main"
+  fi
+  cat >/etc/lightdm/lightdm.conf.d/90-mosquescreen.conf <<EOF
+[Seat:*]
+autologin-user=${KIOSK_USER}
+autologin-user-timeout=0
+autologin-session=mosquescreen
+user-session=mosquescreen
+xserver-command=X -s 0 -dpms
+EOF
+
+  # Der Raspberry Pi hat zwei Grafikgeräte. Ohne Desktop-Image fehlt Xorg der Hinweis auf das richtige.
+  if grep -qs "Raspberry Pi" /proc/device-tree/model && ! grep -rqs vc4 /etc/X11/xorg.conf.d /usr/share/X11/xorg.conf.d; then
+    mkdir -p /etc/X11/xorg.conf.d
+    cat >/etc/X11/xorg.conf.d/99-mosquescreen-vc4.conf <<'EOF'
+Section "OutputClass"
+  Identifier "vc4"
+  MatchDriver "vc4"
+  Driver "modesetting"
+  Option "PrimaryGPU" "true"
+EndSection
+EOF
+  fi
+
+  # LightDM statt GDM oder SDDM, falls schon ein anderer Anmeldebildschirm eingerichtet ist.
+  dm="$(cat /etc/X11/default-display-manager 2>/dev/null || true)"
+  if [[ "$dm" != /usr/sbin/lightdm ]]; then
+    echo /usr/sbin/lightdm >/etc/X11/default-display-manager
+    [[ -z "$dm" ]] || info "Anmeldebildschirm gewechselt: ${dm} -> lightdm"
+  fi
+  ln -sfn /usr/lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
+  systemctl set-default graphical.target >/dev/null 2>&1 || true
   systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
-  say "Desktop-Störungen reduziert."
+  systemctl daemon-reload
+  say "Eigene Sitzung eingerichtet: X11, automatische Anmeldung als ${KIOSK_USER}."
 }
 
 enable_services() {
@@ -759,7 +832,7 @@ validate_kiosk() {
     systemctl is-active --quiet "$t" && say "$t aktiv" || warn "$t nicht aktiv"
   done
 
-  [[ -f "${KIOSK_HOME}/.config/autostart/mosque-kiosk.desktop" ]] && say "Desktop Autostart existiert" || warn "Desktop Autostart fehlt"
+  [[ "$(lightdm --show-config 2>&1 | sed -n 's/.*autologin-session=//p' | tail -n1)" == mosquescreen ]] && say "Einheitliche Sitzung aktiv" || warn "Anzeige läuft noch im vorhandenen Desktop. Menüpunkt 1 stellt das um."
   grep -qE -- '--application-mode|--profile|--kiosk' "$KIOSK_START_SCRIPT" && warn "Startscript enthält verbotene Parameter" || say "Startscript ohne verbotene Epiphany-Parameter"
   grep -qE 'pkill.*epiphany|killall.*epiphany' "$WATCHDOG_SCRIPT" && warn "Watchdog killt Epiphany aggressiv" || say "Watchdog ohne aggressives Epiphany-Killing"
 
@@ -967,7 +1040,7 @@ kiosk_diagnose() {
 
   echo
   echo "---- xdotool ----"
-  sudo -u "$KIOSK_USER" DISPLAY=:0 XAUTHORITY="${KIOSK_HOME}/.Xauthority" XDG_RUNTIME_DIR="/run/user/$(uid_of_kiosk_user)" xdotool getdisplaygeometry 2>&1 || true
+  runuser -u "$KIOSK_USER" -- env DISPLAY=:0 XAUTHORITY="${KIOSK_HOME}/.Xauthority" XDG_RUNTIME_DIR="/run/user/$(uid_of_kiosk_user)" xdotool getdisplaygeometry 2>&1 || true
 
   echo
   echo "---- curl ----"
@@ -1003,7 +1076,7 @@ epiphany_teststart() {
   [[ -z "$browser" ]] && { err "Epiphany nicht gefunden."; return 1; }
 
   info "Starte als $KIOSK_USER: $browser $APP_URL"
-  sudo -u "$KIOSK_USER" env \
+  runuser -u "$KIOSK_USER" -- env \
     HOME="$KIOSK_HOME" \
     DISPLAY=:0 \
     XAUTHORITY="${KIOSK_HOME}/.Xauthority" \
@@ -1013,7 +1086,7 @@ epiphany_teststart() {
 
   sleep 8
 
-  sudo -u "$KIOSK_USER" env DISPLAY=:0 XAUTHORITY="${KIOSK_HOME}/.Xauthority" XDG_RUNTIME_DIR="/run/user/$(uid_of_kiosk_user)" \
+  runuser -u "$KIOSK_USER" -- env DISPLAY=:0 XAUTHORITY="${KIOSK_HOME}/.Xauthority" XDG_RUNTIME_DIR="/run/user/$(uid_of_kiosk_user)" \
     xdotool search --onlyvisible --class "epiphany" windowactivate key F11 >/dev/null 2>&1 || \
     warn "F11 per xdotool nicht erfolgreich. Unter Wayland ist das erwartbar."
 
@@ -1029,8 +1102,13 @@ epiphany_teststart() {
 
 full_setup() {
   need_root
-  ensure_dirs
+  require_debian_13
+  # Pakete zuerst, damit ein Fehler dabei eine laufende Anzeige nicht berührt.
+  install_base_packages
+  install_browser
   cleanup_old_kiosk_install
+  use_session_user
+  ensure_dirs
 
   {
     echo "===== $(date -Is) Full Setup Trixie gestartet ====="
@@ -1039,8 +1117,7 @@ full_setup() {
     echo "Client: $REPO_CLIENT_DIR"
   } >> "$LOG_DIR/setup.log"
 
-  install_base_packages
-  install_browser
+  create_session
   enable_ssh
   enable_vnc
   install_tailscale
@@ -1048,21 +1125,16 @@ full_setup() {
   create_web_service
   create_kiosk_start_script
   create_kiosk_service
-  create_desktop_autostart
   create_watchdog
   create_updater
   create_nightly_reboot
   create_logrotate
-  disable_desktop_disturbances
   enable_services
   validate_kiosk
 
   echo
   say "Full Kiosk Setup abgeschlossen."
-  echo "Teste jetzt am besten:"
-  echo "  sudo ./setup-kiosk.sh  -> Menüpunkt 5 Epiphany Teststart"
-  echo "  sudo systemctl restart mosque-kiosk"
-  echo "  sudo reboot"
+  echo "Jetzt neu starten, damit die neue Sitzung gilt:  reboot"
 }
 
 # Für kiosk/upgrade.sh: ohne Rückfragen, lässt SSH, VNC und Tailscale unverändert.
@@ -1095,7 +1167,7 @@ main_menu() {
     echo
     echo "========================================"
     echo " Mosque Raspberry Pi Kiosk Setup"
-    echo " Raspberry Pi OS Trixie 64-bit Desktop"
+    echo " Debian 13 auf PC und Raspberry Pi"
     echo "========================================"
     echo "User:       $KIOSK_USER"
     echo "Client:     $REPO_CLIENT_DIR"

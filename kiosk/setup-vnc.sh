@@ -16,13 +16,16 @@ ok() { echo -e "\033[1;32m[OK]\033[0m $*"; }
 die() { echo -e "\033[1;31m[FEHLER]\033[0m $*" >&2; exit 1; }
 
 LAN=0
+AFTER_REBOOT=0
 case "${1:-}" in
   "") ;;
   --lan) LAN=1 ;;
+  --after-reboot) AFTER_REBOOT=1 ;;  # vom Kiosk-Setup: X11 läuft erst nach dem Neustart
   *) die "Unbekannte Option: $1" ;;
 esac
 [[ "$EUID" -eq 0 ]] || die "Bitte als root starten: sudo bash $0"
 
+if [[ "$AFTER_REBOOT" == 0 ]]; then
 for session in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
   if [[ "$(loginctl show-session "$session" -p Type --value 2>/dev/null)" == wayland ]]; then
     die "Hier läuft Wayland. Dafür ist wayvnc richtig. Das Kiosk-Display braucht X11: raspi-config, Advanced Options, Wayland, X11."
@@ -31,6 +34,7 @@ done
 if systemctl is-active --quiet vncserver-x11-serviced.service; then
   ok "RealVNC läuft schon und zeigt den echten Bildschirm. Nichts geändert."
   exit 0
+fi
 fi
 
 if ! command -v x11vnc >/dev/null; then
@@ -59,6 +63,8 @@ fi
 mkdir -p "$(dirname "$START")"
 scope="-localhost"
 if [[ "$LAN" == 1 ]]; then scope=""; fi
+# Ein erneutes Kiosk-Setup lässt einen mit --lan geöffneten Zugang offen.
+if [[ "$AFTER_REBOOT" == 1 && -f "$START" ]] && ! grep -- -localhost "$START" >/dev/null; then scope=""; fi
 cat >"$START" <<'EOF'
 #!/bin/sh
 auth="$(pgrep -a '^X(org|vfb)$' | sed -n 's/.* -auth \([^ ]*\).*/\1/p' | head -n1)"
@@ -82,6 +88,11 @@ WantedBy=graphical.target
 EOF
 systemctl daemon-reload
 systemctl enable x11vnc.service >/dev/null 2>&1
+if [[ "$AFTER_REBOOT" == 1 ]]; then
+  systemctl disable vncserver-x11-serviced.service >/dev/null 2>&1 || true
+  ok "VNC eingerichtet, aktiv nach dem Neustart."
+  exit 0
+fi
 systemctl restart x11vnc.service
 
 for _ in $(seq 15); do

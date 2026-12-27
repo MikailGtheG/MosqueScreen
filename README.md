@@ -102,24 +102,29 @@ Für den Betrieb im Internet gehört ein Reverse Proxy mit HTTPS davor. Setze da
 
 ## Raspberry Pi einrichten
 
-Voraussetzung: Raspberry Pi 4 oder 5 mit Raspberry Pi OS Trixie (64 Bit, Desktop) und automatischer Anmeldung.
+Läuft auf jedem Gerät mit **Debian 13 (Trixie)** gleich: Raspberry Pi 4 und 5 mit Raspberry Pi OS (64 Bit) oder ein normaler PC. Ein Desktop darf installiert sein, muss aber nicht.
 
-1. Auf X11 umstellen: `sudo raspi-config`, dann *Advanced Options → Wayland → X11*, danach neu starten. Unter Wayland schaltet das Skript Epiphany nicht zuverlässig in den Vollbildmodus.
+1. Als root anmelden: mit `sudo -i`, oder mit `su -`, wenn es kein `sudo` gibt.
 2. Setup starten:
 
    ```bash
+   apt update && apt install -y git
    git clone https://github.com/MikailGtheG/MosqueScreen.git
    cd MosqueScreen
-   sudo ./kiosk/setup-kiosk.sh
+   ./kiosk/setup-kiosk.sh
    ```
 
-3. Menüpunkt 1 wählen. Das Skript fragt Server-URL, Client-ID und Startsprache ab.
+3. Menüpunkt 1 wählen. Das Skript fragt Server-URL, Client-ID, Startsprache und ein VNC-Passwort ab.
 4. Neu starten.
+
+Die Anzeige läuft danach in einer eigenen X11-Sitzung unter dem Benutzer `mosque`, mit automatischer Anmeldung über LightDM. Wayland, der vorhandene Desktop und das eigene Benutzerkonto spielen keine Rolle. `mosque` hat kein Passwort und keine Admin-Rechte. Eine geänderte `lightdm.conf` liegt als `/etc/lightdm/lightdm.conf.vor-mosquescreen` daneben.
+
+Eine ältere Installation stellst du mit denselben Schritten um, die Einstellungen werden als Vorgabe angeboten.
 
 Das Skript installiert außerdem SSH, VNC und Tailscale. Tailscale lässt sich direkt anmelden:
 
 ```bash
-TAILSCALE_AUTHKEY="tskey-..." sudo -E ./kiosk/setup-kiosk.sh
+TAILSCALE_AUTHKEY="tskey-..." ./kiosk/setup-kiosk.sh
 ```
 
 Am Ende zeigt das Skript einen Gerätecode. Vergleiche ihn in der Verwaltung unter *Geräte* und bestätige das Gerät. Erst danach nimmt es am Fernupdate teil.
