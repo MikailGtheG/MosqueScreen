@@ -179,7 +179,7 @@ class DeviceTest(test_server.ServerTest):
     def reboot_and_watch(self):
         """Vom Neustart bis zur Anzeige darf außer Schwarz nichts zu sehen sein."""
         boot = self.vm.ssh("cat /proc/sys/kernel/random/boot_id")
-        self.vm.ssh("systemctl reboot", check=False)
+        self.vm.ssh("systemctl start mosque-reboot.service", check=False)
         started, dark, seen, steps = time.time(), False, [], []
         while time.time() < started + 150:
             image = self.vm.screen()

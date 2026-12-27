@@ -110,7 +110,7 @@ save_current() {
   local file
   local -a files=()
   for file in "$UNIT_DIR"/mosque-*.service "$UNIT_DIR"/mosque-*.timer "$UNIT_DIR"/x11vnc.service /usr/local/bin/mosque-kiosk-start /usr/local/bin/mosque-kiosk-watchdog \
-    /usr/local/lib/mosque-kiosk /etc/mosque-kiosk /etc/logrotate.d/mosque-kiosk /etc/X11/xorg.conf.d/9?-mosquescreen* /etc/systemd/logind.conf.d/mosquescreen.conf; do
+    /usr/local/lib/mosque-kiosk /etc/mosque-kiosk /etc/logrotate.d/mosque-kiosk /etc/X11/xorg.conf.d/9?-mosquescreen* /etc/sysctl.d/90-mosquescreen.conf /etc/systemd/logind.conf.d/mosquescreen.conf; do
     [[ -e "$file" ]] && files+=("${file#/}")
   done
   mkdir -p /var/backups
@@ -131,7 +131,7 @@ restore() {
     systemctl disable --now "$unit" >/dev/null 2>&1 || true
     rm -f "$file"
   done
-  rm -f /etc/X11/xorg.conf.d/9?-mosquescreen* /etc/systemd/logind.conf.d/mosquescreen.conf
+  rm -f /etc/sysctl.d/90-mosquescreen.conf /etc/X11/xorg.conf.d/9?-mosquescreen* /etc/systemd/logind.conf.d/mosquescreen.conf
   tar -xzf "$BACKUP" -C /
   if [[ -n "$OLD_LINK" ]]; then ln -sfn "$OLD_LINK" "${APP_ROOT}/current"; fi
   systemctl daemon-reload || true

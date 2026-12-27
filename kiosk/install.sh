@@ -55,7 +55,7 @@ install_packages() {
   apt-get update -qq
   [[ "$(dpkg-query -W -f '${db:Status-Status} ' chrony ntpsec systemd-timesyncd 2>/dev/null || true)" == *"installed "* ]] || time_sync=(systemd-timesyncd)
   apt-get install -y -qq --no-install-recommends \
-    ca-certificates curl python3 openssh-client openssh-server nftables x11vnc "${time_sync[@]}" \
+    ca-certificates curl procps python3 openssh-client openssh-server nftables x11vnc "${time_sync[@]}" \
     xserver-xorg-core xinit xauth x11-xserver-utils libgl1-mesa-dri libpam-systemd dbus-user-session \
     python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 fonts-dejavu-core fonts-noto-core >/dev/null
   # Der Dienst des Pakets würde sonst /etc/nftables.conf laden und fremde Regeln löschen.
@@ -119,6 +119,9 @@ install_system() {
   else
     warn "kiosk/allowed_signers fehlt. Ohne den Schlüssel installiert das Gerät keine Fernupdates."
   fi
+  # Kernelmeldungen nur ins Protokoll, nicht auf den Fernseher
+  echo 'kernel.printk = 3 4 1 3' >/etc/sysctl.d/90-mosquescreen.conf
+  sysctl -q -p /etc/sysctl.d/90-mosquescreen.conf || true
   # Keine Text-Anmeldung am Fernseher und keine Reaktion auf Tasten
   printf '[Login]\nNAutoVTs=0\nReserveVT=0\nHandleSuspendKey=ignore\nHandleHibernateKey=ignore\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n' >/etc/systemd/logind.conf.d/mosquescreen.conf
 }
@@ -173,6 +176,9 @@ make_permanent() {
   if [[ -d /etc/default/grub.d || -f /etc/default/grub ]] && command -v update-grub >/dev/null; then
     mkdir -p /etc/default/grub.d
     printf '%s\n' "GRUB_TIMEOUT=1" "GRUB_TIMEOUT_STYLE=hidden" "GRUB_CMDLINE_LINUX_DEFAULT=\"${quiet[*]}\"" >/etc/default/grub.d/90-mosquescreen.cfg
+    # GRUB schreibt „Loading Linux“ auf den Bildschirm. Schwarz auf Schwarz ist es unsichtbar, das Menü (Esc) bleibt lesbar.
+    printf '%s\n' '#!/bin/sh' 'echo "set color_normal=black/black"' 'echo "set menu_color_normal=white/black"' 'echo "set menu_color_highlight=black/light-gray"' >/etc/grub.d/06_mosquescreen
+    chmod 755 /etc/grub.d/06_mosquescreen
     update-grub >/dev/null 2>&1 || warn "update-grub ist fehlgeschlagen. Der Start zeigt weiter Meldungen."
   fi
   ok "Das Gerät startet ab jetzt ohne Meldungen direkt in die Anzeige."

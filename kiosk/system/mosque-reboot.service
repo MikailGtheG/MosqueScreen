@@ -3,4 +3,4 @@ Description=MosqueScreen: nächtlicher Neustart
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemctl reboot
+ExecStart=/usr/bin/systemctl reboot --no-wall

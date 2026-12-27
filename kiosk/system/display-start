@@ -7,5 +7,7 @@ rm -f "$auth"
 touch "$auth"
 xauth -q -f "$auth" add :0 . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 export XAUTHORITY="$auth" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 GTK_A11Y=none
+# Konsole leeren, damit auch beim Herunterfahren nur Schwarz zu sehen ist
+printf '\033[2J\033[3J\033[H\033[?25l' >/dev/tty1 || true
 exec xinit /usr/bin/python3 -I /usr/local/lib/mosque-kiosk/display.py -- \
   /usr/bin/Xorg :0 vt1 -auth "$auth" -nolisten tcp -noreset -nocursor -s 0 -dpms

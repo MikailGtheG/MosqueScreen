@@ -10,7 +10,6 @@ table inet mosquescreen {
     meta l4proto { icmp, ipv6-icmp } accept
     udp sport 67 udp dport 68 accept
     udp sport 547 udp dport 546 accept
-    udp dport 5353 accept
     udp dport 41641 accept
     tcp dport { @SSH_PORTS@, 5900 } accept
   }
