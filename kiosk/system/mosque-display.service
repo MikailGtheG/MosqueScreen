@@ -1,0 +1,30 @@
+# Einziger grafischer Dienst: startet Xorg auf dem ersten Bildschirm und darin nur die Anzeige.
+[Unit]
+Description=MosqueScreen: Anzeige
+After=systemd-user-sessions.service systemd-logind.service mosque-web.service
+Wants=systemd-logind.service mosque-web.service
+Conflicts=getty@tty1.service display-manager.service
+StartLimitIntervalSec=0
+
+[Service]
+User=mosque
+SupplementaryGroups=video render
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+RuntimeDirectory=mosque-display
+RuntimeDirectoryMode=0700
+StateDirectory=mosque-display
+ExecStart=/usr/local/lib/mosque-kiosk/display-start
+Restart=always
+RestartSec=3
+KillMode=control-group
+OOMPolicy=kill
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

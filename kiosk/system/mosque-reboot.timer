@@ -1,0 +1,8 @@
+[Unit]
+Description=MosqueScreen: nächtlicher Neustart um 03:00 Uhr
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+
+[Install]
+WantedBy=timers.target

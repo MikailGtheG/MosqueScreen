@@ -1,0 +1,11 @@
+[Unit]
+Description=MosqueScreen: VNC, nur zum Ansehen
+After=mosque-display.service
+
+[Service]
+ExecStart=/usr/local/lib/mosque-kiosk/vnc-start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

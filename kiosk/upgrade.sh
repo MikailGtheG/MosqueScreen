@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Bringt einen Raspberry Pi mit einer älteren MosqueScreen-Version auf den Stand von main.
-# Danach übernimmt das Fernupdate aus der Verwaltung.
+# Stellt ein bestehendes Gerät auf die reine Anzeige ohne Desktop und Browseroberfläche um
+# oder bringt es auf den Stand von main. Neue Anzeige-Versionen kommen danach per Fernupdate.
 #
 # Auf dem Pi selbst:
 #   sudo bash upgrade.sh
@@ -24,6 +24,7 @@ UNIT_DIR="/etc/systemd/system"
 WORK=""
 BACKUP=""
 OLD_LINK=""
+OLD_SERVICES=""
 
 info() { echo -e "\033[1;34m[INFO]\033[0m $*"; }
 ok() { echo -e "\033[1;32m[OK]\033[0m $*"; }
@@ -77,7 +78,7 @@ find_config() {
   for file in "${APP_ROOT}/current/config.json" "${OLD_APP_DIR}/config.json"; do
     [[ -f "$file" ]] && { echo "$file"; return; }
   done
-  die "Keine MosqueScreen-Installation gefunden. Für einen neuen Pi bitte kiosk/setup-kiosk.sh verwenden." >&2
+  die "Keine MosqueScreen-Installation gefunden. Für einen neuen Pi bitte kiosk/install.sh verwenden." >&2
 }
 
 # Alles prüfen, bevor sich am Pi etwas ändert.
@@ -95,30 +96,29 @@ check() {
   curl -fsSL --max-time 120 "$SOURCE_URL" -o "${WORK}/source.tar.gz" || die "Download von GitHub fehlgeschlagen."
   mkdir "${WORK}/source"
   tar -xzf "${WORK}/source.tar.gz" -C "${WORK}/source" --strip-components=1
-  [[ -f "${WORK}/source/kiosk/updater.py" ]] || die "In ${BRANCH} fehlt das Fernupdate. Bitte zuerst den Pull Request mergen."
+  [[ -f "${WORK}/source/kiosk/install.sh" ]] || die "In ${BRANCH} fehlt die neue Version."
   [[ -f "${WORK}/source/kiosk/allowed_signers" ]] || die "In ${BRANCH} fehlt kiosk/allowed_signers. Bitte zuerst 'tools/release.sh init' ausführen und einchecken."
 }
 
-kiosk_user() {
-  local user
-  user="$(sed -n 's/^User=//p' "${UNIT_DIR}/mosque-kiosk.service" 2>/dev/null | head -n1 || true)"
-  id "$user" >/dev/null 2>&1 || die "Der Kiosk-Benutzer lässt sich nicht aus mosque-kiosk.service ablesen."
-  echo "$user"
+# Dienste, die eine Wiederherstellung wieder einschalten muss
+old_services() {
+  systemctl list-unit-files --type=service,timer --state=enabled --plain --no-legend 2>/dev/null \
+    | awk '$1 ~ /^(mosque-|x11vnc|wayvnc|vncserver-x11)/ {print $1}'
 }
 
 save_current() {
-  local home="$1" file
+  local file
   local -a files=()
-  for file in "$UNIT_DIR"/mosque-*.service "$UNIT_DIR"/mosque-*.timer /usr/local/bin/mosque-kiosk-start /usr/local/bin/mosque-kiosk-watchdog \
-    /usr/local/lib/mosque-kiosk /etc/mosque-kiosk "${home}/.config/autostart/mosque-kiosk.desktop"; do
+  for file in "$UNIT_DIR"/mosque-*.service "$UNIT_DIR"/mosque-*.timer "$UNIT_DIR"/x11vnc.service /usr/local/bin/mosque-kiosk-start /usr/local/bin/mosque-kiosk-watchdog \
+    /usr/local/lib/mosque-kiosk /etc/mosque-kiosk /etc/logrotate.d/mosque-kiosk /etc/X11/xorg.conf.d/9?-mosquescreen* /etc/systemd/logind.conf.d/mosquescreen.conf; do
     [[ -e "$file" ]] && files+=("${file#/}")
   done
   mkdir -p /var/backups
-  tar -czf "/var/backups/mosque-upgrade-$(date +%Y%m%d-%H%M%S).tar.gz.neu" -C / "${files[@]}"
-  file="$(ls -t /var/backups/mosque-upgrade-*.neu | head -n1)"
-  mv "$file" "${file%.neu}"
   OLD_LINK="$(readlink "${APP_ROOT}/current" 2>/dev/null || true)"
-  BACKUP="${file%.neu}"
+  OLD_SERVICES="$(old_services)"
+  file="/var/backups/mosque-upgrade-$(date +%Y%m%d-%H%M%S).tar.gz"
+  tar -czf "$file" -C / "${files[@]}"
+  BACKUP="$file"
   ok "Bisherige Version gesichert: ${BACKUP}"
 }
 
@@ -128,16 +128,16 @@ restore() {
   for file in "$UNIT_DIR"/mosque-*.timer "$UNIT_DIR"/mosque-*.service; do
     [[ -f "$file" ]] || continue
     unit="$(basename "$file")"
-    [[ "$unit" == mosque-upgrade.service ]] && continue
     systemctl disable --now "$unit" >/dev/null 2>&1 || true
     rm -f "$file"
   done
+  rm -f /etc/X11/xorg.conf.d/9?-mosquescreen* /etc/systemd/logind.conf.d/mosquescreen.conf
   tar -xzf "$BACKUP" -C /
-  [[ -z "$OLD_LINK" ]] || ln -sfn "$OLD_LINK" "${APP_ROOT}/current"
+  if [[ -n "$OLD_LINK" ]]; then ln -sfn "$OLD_LINK" "${APP_ROOT}/current"; fi
   systemctl daemon-reload || true
-  for file in "$UNIT_DIR"/mosque-*.timer "$UNIT_DIR"/mosque-client-web.service "$UNIT_DIR"/mosque-kiosk.service; do
-    [[ -f "$file" ]] && systemctl enable --now "$(basename "$file")" >/dev/null 2>&1 || true
-  done
+  # Der Desktop wurde nur angehalten, nicht abgeschaltet.
+  systemctl start display-manager.service >/dev/null 2>&1 || true
+  for unit in $OLD_SERVICES; do systemctl enable --now "$unit" >/dev/null 2>&1 || true; done
 }
 
 wait_for_display() {
@@ -160,31 +160,31 @@ finish() {
   trap - EXIT
   set +e
   if [[ "$code" -ne 0 && -n "$BACKUP" ]]; then
+    journalctl -u mosque-display -u mosque-web -n 40 --no-pager
     restore
     echo -e "\033[1;31m[FEHLER]\033[0m Das Update hat nicht geklappt. Die vorherige Version ist wiederhergestellt."
-    echo "         Protokoll: ${LOG} und /var/log/mosque-kiosk/kiosk.log"
+    echo "         Protokoll: ${LOG}"
   fi
   [[ -z "$WORK" ]] || rm -rf "$WORK"
   exit "$code"
 }
 
 worker() {
-  local config user home version
+  local config version
   WORK="$(mktemp -d)"
   trap finish EXIT
   config="$(find_config)"
-  user="$(kiosk_user)"
-  home="$(getent passwd "$user" | cut -d: -f6)"
-  info "Pi: $(hostname), Kiosk-Benutzer: ${user}"
+  info "Gerät: $(hostname)"
   check "$config"
   version="$(json "${WORK}/source/client/version.json" version)"
-  save_current "$home"
+  save_current
 
-  KIOSK_USER="$user" bash "${WORK}/source/kiosk/setup-kiosk.sh" --upgrade </dev/null
+  bash "${WORK}/source/kiosk/install.sh" --upgrade </dev/null
   wait_for_display "$version"
+  bash "${WORK}/source/kiosk/install.sh" --make-permanent
 
   ok "$(hostname) zeigt Version ${version}."
-  python3 - /var/lib/mosque-updater/state.json <<'PY' || echo "Gerätecode noch nicht verfügbar. Der Pi meldet sich alle 10 Minuten beim Server."
+  python3 - /var/lib/mosque-updater/state.json <<'PY' || echo "Gerätecode noch nicht verfügbar. Das Gerät meldet sich alle 10 Minuten beim Server."
 import json, sys
 state = json.load(open(sys.argv[1]))
 print(f"     Gerätecode: {state['code']}  (in der Verwaltung unter Geräte vergleichen und bestätigen)")

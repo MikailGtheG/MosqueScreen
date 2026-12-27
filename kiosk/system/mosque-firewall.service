@@ -1,0 +1,15 @@
+[Unit]
+Description=MosqueScreen: nur SSH, VNC und Tailscale von außen
+Before=network-pre.target
+Wants=network-pre.target
+DefaultDependencies=no
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/mosque-kiosk/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet mosquescreen
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=MosqueScreen: Fernupdate alle 10 Minuten
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Startet Xorg mit eigener Zugriffsdatei und darin nur die Anzeige.
+set -eu
+umask 077
+auth=/run/mosque-display/Xauthority
+rm -f "$auth"
+touch "$auth"
+xauth -q -f "$auth" add :0 . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+export XAUTHORITY="$auth" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 GTK_A11Y=none
+exec xinit /usr/bin/python3 -I /usr/local/lib/mosque-kiosk/display.py -- \
+  /usr/bin/Xorg :0 vt1 -auth "$auth" -nolisten tcp -noreset -nocursor -s 0 -dpms

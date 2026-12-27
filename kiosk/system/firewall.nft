@@ -1,0 +1,17 @@
+#!/usr/sbin/nft -f
+# Eigene Tabelle, andere Regeln (zum Beispiel von Tailscale) bleiben unberührt.
+table inet mosquescreen
+delete table inet mosquescreen
+table inet mosquescreen {
+  chain input {
+    type filter hook input priority 10; policy drop;
+    ct state established,related accept
+    iifname { "lo", "tailscale0" } accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    udp sport 67 udp dport 68 accept
+    udp sport 547 udp dport 546 accept
+    udp dport 5353 accept
+    udp dport 41641 accept
+    tcp dport { @SSH_PORTS@, 5900 } accept
+  }
+}

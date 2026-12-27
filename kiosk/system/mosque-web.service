@@ -1,0 +1,15 @@
+[Unit]
+Description=MosqueScreen: lokaler Webserver
+
+[Service]
+User=mosque
+ExecStart=/usr/bin/python3 -I /usr/local/lib/mosque-kiosk/webserver.py /opt/mosque/current 5173
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

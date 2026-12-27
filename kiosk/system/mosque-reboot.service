@@ -1,0 +1,6 @@
+[Unit]
+Description=MosqueScreen: nächtlicher Neustart
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl reboot
