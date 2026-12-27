@@ -352,6 +352,17 @@ is_fullscreen() {
   [[ "\$(xprop -id "\$1" _NET_WM_STATE 2>/dev/null || true)" == *_NET_WM_STATE_FULLSCREEN* ]]
 }
 
+# Epiphany zeigt die Leiste auch im Vollbild, solange der Cursor in der Adresszeile steht.
+# Ein Klick auf die Seite nimmt ihn dort weg. Die Anzeige selbst reagiert nicht auf Klicks.
+focus_page() {
+  local wid X=0 Y=0 WIDTH=0 HEIGHT=0
+  wid="\$(find_window)"
+  [[ -n "\$wid" ]] || return 0
+  eval "\$(xdotool getwindowgeometry --shell "\$wid" 2>/dev/null | grep -E '^(X|Y|WIDTH|HEIGHT)=-?[0-9]+\$' || true)"
+  (( WIDTH > 0 && HEIGHT > 0 )) || return 0
+  xdotool mousemove "\$((X + WIDTH / 2))" "\$((Y + HEIGHT * 6 / 10))" click 1 >/dev/null 2>&1 || true
+}
+
 # Drückt F11 nur, wenn das Fenster nachweislich nicht im Vollbild ist, und prüft das Ergebnis.
 ensure_fullscreen() {
   local wid
@@ -364,6 +375,7 @@ ensure_fullscreen() {
       sleep 2
       if is_fullscreen "\$wid"; then
         log "Vollbild aktiv, Fenster \$wid."
+        focus_page
         return 0
       fi
     fi
@@ -417,7 +429,11 @@ fi
 log "Epiphany läuft mit PID \$BPID. Warte auf Prozessende."
 # Im Hintergrund prüfen, damit ein Browserabsturz sofort zum Neustart führt.
 # Nach einem zurückgenommenen Update verlangt der Updater einen frischen Browser.
-(while sleep 30; do
+(
+# Lädt die Seite langsam, springt der Cursor noch einmal in die Adresszeile.
+sleep 10; focus_page
+sleep 20; focus_page
+while sleep 30; do
   if [[ "${APP_ROOT}/restart-browser" -nt "\$STATE_DIR/browser-start" ]]; then
     log "Browser-Neustart nach zurückgenommenem Update."
     kill "\$BPID" >/dev/null 2>&1 || true
