@@ -32,7 +32,7 @@ KIOSK_LOCK="/tmp/mosque-kiosk.lock"
 # Eigener Benutzer nur für die Anzeige, auf jedem Gerät gleich.
 SESSION_USER="mosque"
 # Bei bestehenden Installationen gilt der Benutzer, unter dem die Anzeige schon läuft.
-KIOSK_USER="${KIOSK_USER:-$(sed -n 's/^User=//p' /etc/systemd/system/mosque-kiosk.service 2>/dev/null | head -n1)}"
+KIOSK_USER="${KIOSK_USER:-$(sed -n 's/^User=//p' /etc/systemd/system/mosque-kiosk.service 2>/dev/null | head -n1 || true)}"
 KIOSK_USER="${KIOSK_USER:-$SESSION_USER}"
 KIOSK_HOME="$(getent passwd "$KIOSK_USER" | cut -d: -f6 || true)"
 if [[ -z "${KIOSK_HOME}" || ! -d "${KIOSK_HOME}" ]]; then

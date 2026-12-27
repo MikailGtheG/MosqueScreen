@@ -101,7 +101,7 @@ check() {
 
 kiosk_user() {
   local user
-  user="$(sed -n 's/^User=//p' "${UNIT_DIR}/mosque-kiosk.service" 2>/dev/null | head -n1)"
+  user="$(sed -n 's/^User=//p' "${UNIT_DIR}/mosque-kiosk.service" 2>/dev/null | head -n1 || true)"
   id "$user" >/dev/null 2>&1 || die "Der Kiosk-Benutzer lässt sich nicht aus mosque-kiosk.service ablesen."
   echo "$user"
 }

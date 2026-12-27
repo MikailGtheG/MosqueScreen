@@ -16,6 +16,9 @@ printf '#!/bin/sh\nexit 0\n' | tee "$WORK/bin/systemctl" >"$WORK/bin/loginctl"
 chmod +x "$WORK/bin/"*
 export PATH="$WORK/bin:$PATH" DEBIAN_FRONTEND=noninteractive
 
+# Wie auf einem frischen Gerät, ohne Reste einer früheren Einrichtung
+rm -f /etc/systemd/system/mosque-*.service
+
 # Das Setup ohne die Menüauswahl am Ende laden
 sed '/^case "\${1:-}" in$/,$d' "$REPO/kiosk/setup-kiosk.sh" >"$WORK/setup.sh"
 sed -i "s#^SCRIPT_DIR=.*#SCRIPT_DIR=$REPO/kiosk#" "$WORK/setup.sh"
