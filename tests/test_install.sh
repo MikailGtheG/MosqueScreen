@@ -7,7 +7,11 @@ set -Eeuo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
 chmod 755 "$WORK"
-fail() { echo "FEHLER: $*"; exit 1; }
+fail() {
+  echo "FEHLER: $*"
+  tail -n 40 "$WORK/log/kiosk.log" 2>/dev/null || true
+  exit 1
+}
 step() { echo; echo "== $*"; }
 
 # Im Container läuft kein systemd.
@@ -28,7 +32,7 @@ trap - ERR
 trap 'pkill -u mosque; kill $(jobs -p) 2>/dev/null; rm -rf "$WORK"' EXIT
 
 step "Pakete"
-[[ -n "${SKIP_PACKAGES:-}" ]] || { require_debian_13; install_base_packages; install_browser; apt-get install -y xvfb ffmpeg python3-pil >/dev/null; }
+[[ -n "${SKIP_PACKAGES:-}" ]] || { require_debian_13; install_base_packages; install_browser; apt-get install -y xvfb ffmpeg python3-pil libgl1-mesa-dri >/dev/null; }
 
 setting() { lightdm --show-config 2>&1 | sed -n "s/.*[[:space:]]$1=//p" | tail -n1; }
 check_session() {
@@ -70,7 +74,7 @@ Xvfb :0 -screen 0 1920x1080x24 >/dev/null 2>&1 &
 sleep 2
 run_dir="/run/user/$(id -u mosque)"
 install -d -m 700 -o mosque "$run_dir"
-as_mosque() { runuser -u mosque -- env HOME=/home/mosque DISPLAY=:0 XDG_RUNTIME_DIR="$run_dir" no_proxy='*' WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LIBGL_ALWAYS_SOFTWARE=1 "$@"; }
+as_mosque() { runuser -u mosque -- env HOME=/home/mosque DISPLAY=:0 XDG_RUNTIME_DIR="$run_dir" no_proxy='*' WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo "$@"; }
 as_mosque /usr/bin/openbox >/dev/null 2>&1 &
 as_mosque dbus-daemon --session --address="unix:path=$run_dir/bus" --nofork >/dev/null 2>&1 &
 sleep 2
@@ -93,7 +97,7 @@ for _ in $(seq 60); do
 done
 [[ "$seen" == 1 ]] || fail "Der Test konnte die Adresszeile nicht einblenden"
 sleep 45
-grep -q "Vollbild aktiv" "$LOG_DIR/kiosk.log" || { tail -20 "$LOG_DIR/kiosk.log"; fail "kein Vollbild"; }
+grep -q "Vollbild aktiv" "$LOG_DIR/kiosk.log" || fail "kein Vollbild"
 if bar_visible nachher; then fail "Die Leiste von Epiphany ist noch sichtbar"; fi
 echo
 echo "Alles bestanden."
