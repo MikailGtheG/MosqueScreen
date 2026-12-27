@@ -96,9 +96,6 @@ class Machine:
             self.shots += 1
             SHOTS.mkdir(parents=True, exist_ok=True)
             image.save(SHOTS / f"{self.name}-{self.shots:02}-{label}.png")
-            import base64, io  # TEMP
-            small = io.BytesIO(); image.resize((480, 270)).save(small, "JPEG", quality=60)
-            print(f"\nBILD {self.name}-{self.shots:02}-{label} {base64.b64encode(small.getvalue()).decode()}", flush=True)
         return image
 
     def stop(self):

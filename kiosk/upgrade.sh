@@ -181,7 +181,7 @@ worker() {
 
   bash "${WORK}/source/kiosk/install.sh" --upgrade </dev/null
   wait_for_display "$version"
-  bash "${WORK}/source/kiosk/install.sh" --make-permanent
+  bash "${WORK}/source/kiosk/install.sh" --make-permanent || echo "[HINWEIS] Die Anzeige läuft, aber der schwarze Start ist unvollständig eingerichtet. Protokoll: ${LOG}"
 
   ok "$(hostname) zeigt Version ${version}."
   python3 - /var/lib/mosque-updater/state.json <<'PY' || echo "Gerätecode noch nicht verfügbar. Das Gerät meldet sich alle 10 Minuten beim Server."
