@@ -17,7 +17,7 @@ $('logout').onclick = logout;
 async function openApp(user) {
   $('mark').innerHTML = STAR;
   const id = Number(new URLSearchParams(location.search).get('client_id'));
-  const back = user.role === 'super_admin' ? '/admin#/moscheen/' + id : '/panel';
+  const back = '/panel?client_id=' + id + '#aussehen';
   let data;
   try {
     if (!id) throw new Error('Es ist keine Moschee ausgewählt.');
@@ -27,7 +27,7 @@ async function openApp(user) {
     return;
   }
   const c = data.client;
-  view.innerHTML = `<a class="back" href="${back}">${user.role === 'super_admin' ? 'Moschee' : 'Anzeige bearbeiten'}</a>
+  view.innerHTML = `<a class="back" href="${back}">Anzeige bearbeiten</a>
     <div class="head"><h1>${esc(c.name)}</h1></div>
     <div class="preview" aria-hidden="true"><div class="preview-top"><b>${esc(c.display_title_top || c.name)}</b><span>25 Aralık</span></div>
       <div class="preview-mid"><div class="preview-card"><span>Akşam</span><b>16:35</b></div><div class="preview-side"><b>01:34:59</b><span class="preview-weather">5°C Sis</span></div></div>

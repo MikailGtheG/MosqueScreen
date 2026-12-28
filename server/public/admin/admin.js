@@ -67,12 +67,7 @@ async function clientPage(id) {
   if (!c) return notFound('#/moscheen', 'Diese Moschee gibt es nicht mehr.');
   return () => {
     view.innerHTML = `<a class="back" href="#/moscheen">Moscheen</a><div class="head"><h1>${isNew ? 'Neue Moschee' : esc(c.name)}</h1></div>
-      <form><fieldset><legend>Anzeige</legend>
-        <div class="field pair" style="gap:16px">${field('Titel oben', 'display_title_top', c.display_title_top, 'placeholder="Hacı Bayram Camii"')}${field('Titel unten', 'display_title_bottom', c.display_title_bottom, 'placeholder="Duisburg-Meiderich"')}</div>
-        ${area('Lauftext', 'ticker_text', c.ticker_text, 'rows="3"')}
-        ${area('Ankündigung', 'announcement_text', c.announcement_text, 'rows="3"')}
-        ${check('Ankündigung anzeigen', 'announcement_active', c.announcement_active)}</fieldset>
-      <fieldset><legend>Standort und Wetter</legend>
+      <form><fieldset><legend>Standort und Wetter</legend>
         ${field('Diyanet-Orts-ID', 'location_id', c.location_id, 'inputmode="numeric" pattern="[0-9]+" required', '11007 ist Duisburg')}
         ${field('Wetter-Ort', 'weather_city', c.weather_city, 'required')}
         ${field('Eigener OpenWeather-Key', 'weather_api_key', '', 'autocomplete="off" autocapitalize="none" spellcheck="false"', c.has_weather_api_key ? 'Ein Key ist gespeichert. Leer lassen, um ihn zu behalten.' : 'Ohne Eintrag gilt der Key des Servers.')}
@@ -85,8 +80,8 @@ async function clientPage(id) {
     const form = view.querySelector('form');
     form.onsubmit = async event => {
       event.preventDefault();
-      const body = Object.fromEntries(['display_title_top', 'display_title_bottom', 'ticker_text', 'announcement_text', 'location_id', 'weather_city', 'weather_api_key', 'name', 'slug'].map(k => [k, form[k].value]));
-      for (const k of ['announcement_active', 'is_active', 'clear_weather_api_key']) body[k] = !!form[k]?.checked;
+      const body = Object.fromEntries(['location_id', 'weather_city', 'weather_api_key', 'name', 'slug'].map(k => [k, form[k].value]));
+      for (const k of ['is_active', 'clear_weather_api_key']) body[k] = !!form[k]?.checked;
       const saved = await run(event.submitter, () => api('/clients' + (isNew ? '' : '/' + c.id), isNew ? 'POST' : 'PUT', body), 'Gespeichert');
       if (saved) go('#/moscheen');
     };
@@ -94,9 +89,9 @@ async function clientPage(id) {
     const design = document.createElement('p');
     design.className = 'actions';
     design.style.marginBottom = '24px';
-    design.innerHTML = `<a class="button" href="/panel/theme?client_id=${c.id}">Farben anpassen</a>`;
+    design.innerHTML = `<a class="button main" href="/panel?client_id=${c.id}">Texte und Bilder bearbeiten</a>`;
     form.before(design);
-    removeButton('Moschee löschen', `„${c.name}“ mit allen Texten und Farben löschen?`, '/clients/' + c.id, '#/moscheen', 'Moschee gelöscht');
+    removeButton('Moschee löschen', `„${c.name}“ mit allen Texten, Bildern und Farben löschen?`, '/clients/' + c.id, '#/moscheen', 'Moschee gelöscht');
   };
 }
 

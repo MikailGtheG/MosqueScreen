@@ -61,6 +61,9 @@ function check(label, name, checked, value = '1') {
   return `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}" ${checked ? 'checked' : ''}><span>${label}</span></label>`;
 }
 
+// Wie check(), aber als Schalter für Dinge, die das Display ein- oder ausblendet.
+function toggle(label, name, checked) { return check(label, name, checked).replace('class="check"', 'class="check switch"'); }
+
 function showLogin(message = '') {
   $('app').hidden = true;
   $('login').hidden = false;
