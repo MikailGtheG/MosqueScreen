@@ -80,7 +80,6 @@ body::before {
     inset: 0;
     pointer-events: none;
     opacity: 0.16;
-    mix-blend-mode: soft-light;
     background-image:
         radial-gradient(circle at 0 0, transparent 70%, rgba(15, 30, 90, 0.85) 71%),
         conic-gradient(
@@ -124,7 +123,6 @@ body::before {
     );
     border: 1px solid var(--color-border-main-rgba, rgba(191, 219, 254, 0.55));
     box-shadow: var(--shadow-strong);
-    backdrop-filter: blur(0.875rem);
     position: relative;
     overflow: hidden;
 }
@@ -148,7 +146,6 @@ body::before {
         radial-gradient(circle at 20% 0, rgba(56, 189, 248, 0.32), transparent 65%),
         radial-gradient(circle at 80% 100%, rgba(234, 179, 8, 0.2), transparent 65%);
     opacity: 0.45;
-    mix-blend-mode: soft-light;
     pointer-events: none;
 }
 
@@ -222,7 +219,6 @@ body::before {
 
 /* Rechter Bereich */
 .side-panel {
-    position: relative;
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -272,7 +268,6 @@ body::before {
     position: absolute;
     inset: 0;
     opacity: 0.22;
-    mix-blend-mode: soft-light;
     pointer-events: none;
     background-image:
         repeating-linear-gradient(
@@ -457,7 +452,6 @@ body::before {
     color: var(--color-accent-orange);
     text-shadow: 0 0 1.375rem rgba(15, 23, 42, 0.9);
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-    animation: pulse-glow 3.2s ease-in-out infinite;
 }
 
 .next-info {
@@ -479,18 +473,6 @@ body::before {
     font-size: 1.4rem;
     color: var(--color-accent-gold-soft);
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-}
-
-/* sanftes Leuchten für Countdown */
-@keyframes pulse-glow {
-    0%, 100% {
-        text-shadow: 0 0 1.25rem rgba(248, 113, 113, 0.3);
-        transform: translateY(0);
-    }
-    50% {
-        text-shadow: 0 0 2.375rem rgba(248, 113, 113, 0.58);
-        transform: translateY(-2px);
-    }
 }
 
 /* ------------------------------------------------------------------
@@ -576,7 +558,6 @@ body::before {
         transparent
     );
     opacity: 0.35;
-    mix-blend-mode: soft-light;
 }
 
 .ticker__content {
@@ -997,5 +978,5 @@ body::before {
 #poster[hidden] { display: none; }
 #poster img { display: block; width: 100%; height: 100%; object-fit: contain; }
 
-/* Löwe, siehe showLion() */
-.lion { position: absolute; right: 1rem; bottom: 1rem; height: 9rem; opacity: 0.18; }
+/* Löwe als Hintergrundbild. Als eigenes Element müsste der Raspberry Pi für den Lauftext viel mehr zeichnen. */
+.side-panel.lion { background: url("lion.svg") right 1rem bottom 1rem / auto 9rem no-repeat; }

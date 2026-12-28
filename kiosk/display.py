@@ -5,6 +5,7 @@ Nutzt dieselbe Engine wie Epiphany (WebKitGTK), aber ohne Browseroberfläche, Fe
 Beendet sich bei jedem Problem. Der Dienst mosque-display startet dann Bildschirm und Anzeige neu.
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -119,6 +120,18 @@ def check_page():
     return True
 
 
+def measure():
+    """Bilder pro Sekunde für kiosk/fps-test.sh: im Fenster und auf der Seite."""
+    def done(web, result):
+        page = web.evaluate_javascript_finish(result).to_double()
+        clock = window.get_frame_clock()
+        log(f"FPS Fenster {clock.get_fps():.0f} Seite {page:.0f} Zeichner {type(window.get_renderer()).__name__} Bildschirm {clock.get_refresh_info(0)[0] and 1e6 / clock.get_refresh_info(0)[0]:.0f} Hz")
+    view.evaluate_javascript("""(() => { const count = window.fpsCount || 0, since = window.fpsSince || performance.now(); window.fpsCount = 0; window.fpsSince = performance.now();
+        if (!window.fpsRuns) { window.fpsRuns = true; const step = () => { window.fpsCount++; requestAnimationFrame(step); }; step(); }
+        return count * 1000 / Math.max(1, performance.now() - since); })()""", -1, None, None, None, done)
+    return True
+
+
 def load():
     view.load_uri(f"{URL}?start={int(time.time())}")
     return False
@@ -170,6 +183,8 @@ fit_window()
 window.present()
 load()
 
+if os.environ.get("MOSQUE_FPS"):
+    GLib.timeout_add_seconds(5, measure)
 GLib.timeout_add_seconds(5, check_screen)
 GLib.timeout_add_seconds(10, check_page)
 loop.run()

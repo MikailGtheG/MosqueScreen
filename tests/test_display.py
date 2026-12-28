@@ -185,14 +185,19 @@ class DisplayTest(unittest.TestCase):
 
     def test_lion(self):
         self.open(clock(15, 0))
-        self.assertTrue(self.page.evaluate("document.querySelector('.lion').decode().then(() => true)"))
-        lion, ticker = (self.page.locator(name).bounding_box() for name in (".lion", ".ticker"))
-        self.assertGreater(lion["x"], 3840 * 0.8)
-        self.assertLessEqual(lion["y"] + lion["height"], ticker["y"])
+        image = "getComputedStyle(document.querySelector('.side-panel')).backgroundImage"
+        self.assertIn("/assets/lion.svg", self.page.evaluate(image))
         self.page.route("**/config.json*", lambda route: route.fulfill(json={"logo": False}))
-        self.page.evaluate("document.querySelector('.lion').remove()")
         self.page.evaluate("loadConfig()")
-        self.assertEqual(self.page.locator(".lion").count(), 0)
+        self.assertEqual(self.page.evaluate(image), "none")
+
+    def test_no_slow_effects(self):
+        """Diese Effekte zeichnen für den Lauftext jedes Mal den ganzen Bildschirm neu und ruckeln auf dem Raspberry Pi."""
+        css = (Path(__file__).resolve().parent.parent / "client/assets/style.css").read_text(encoding="utf-8")
+        for effect in ("mix-blend-mode", "backdrop-filter"):
+            self.assertNotIn(effect, css)
+        self.open(clock(15, 0))
+        self.assertEqual(self.page.evaluate("document.getAnimations().map(a => a.effect.target.className)"), ["ticker__track"])
 
     def poster(self):
         """Nummer des gezeigten Bildes, None bei Gebetszeiten."""
