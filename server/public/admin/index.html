@@ -5,21 +5,22 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#061326">
   <title>MosqueScreen Verwaltung</title>
-  <link rel="stylesheet" href="/assets/ui.css?v=5">
+  <link rel="stylesheet" href="/assets/ui.css?v=6">
 </head>
 <body data-title="Verwaltung" data-subtitle="Moscheen, Benutzer und Geräte">
   <main id="login" class="login" hidden></main>
   <div id="app" hidden>
-    <header class="bar"><span id="mark"></span><strong>Verwaltung</strong><button type="button" id="logout">Abmelden</button></header>
+    <header class="bar"><span id="mark"></span><strong data-t>Verwaltung</strong><button type="button" id="logout" data-t>Abmelden</button></header>
     <main class="page" id="view" tabindex="-1"></main>
     <nav class="nav" aria-label="Bereiche">
-      <a href="#/moscheen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-8h16v8zM5 13c0-4 4-5 7-9 3 4 7 5 7 9M10 21v-4a2 2 0 0 1 4 0v4"/></svg>Moscheen</a>
-      <a href="#/benutzer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>Benutzer</a>
-      <a href="#/geraete"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>Geräte</a>
+      <a href="#/moscheen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-8h16v8zM5 13c0-4 4-5 7-9 3 4 7 5 7 9M10 21v-4a2 2 0 0 1 4 0v4"/></svg><span data-t>Moscheen</span></a>
+      <a href="#/benutzer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg><span data-t>Benutzer</span></a>
+      <a href="#/geraete"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span data-t>Geräte</span></a>
     </nav>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
-  <script src="/assets/ui.js?v=5"></script>
-  <script src="/admin/admin.js?v=5"></script>
+  <script src="/assets/i18n.js?v=6"></script>
+  <script src="/assets/ui.js?v=6"></script>
+  <script src="/admin/admin.js?v=6"></script>
 </body>
 </html>

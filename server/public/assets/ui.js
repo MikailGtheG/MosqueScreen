@@ -20,13 +20,13 @@ async function api(path, method = 'GET', body) {
       method, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
       headers: { 'Content-Type': body instanceof Blob ? body.type : 'application/json', ...(session.token ? { Authorization: 'Bearer ' + session.token } : {}) },
     });
-  } catch { throw new Error('Keine Verbindung zum Server.'); }
+  } catch { throw new Error(t`Keine Verbindung zum Server.`); }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && session.token && path !== '/auth/login') {
     session.token = '';
-    showLogin('Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.');
+    showLogin(t`Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.`);
   }
-  if (!res.ok) throw new Error(data.message || (res.status === 403 ? 'Dafür fehlt dir die Berechtigung.' : 'Das hat nicht geklappt (Fehler ' + res.status + ').'));
+  if (!res.ok) throw new Error(data.message ? translate(data.message) : res.status === 403 ? t`Dafür fehlt dir die Berechtigung.` : t`Das hat nicht geklappt (Fehler ${res.status}).`);
   return data;
 }
 
@@ -52,10 +52,7 @@ async function run(button, action, success) {
 }
 
 function field(label, name, value = '', attrs = '', hint = '') {
-  return `<label class="field"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
-}
-function area(label, name, value = '', attrs = '') {
-  return `<label class="field"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;
+  return `<label class="field"><span>${label}</span><input name="${name}" value="${esc(value)}" dir="auto" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
 }
 function check(label, name, checked, value = '1') {
   return `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}" ${checked ? 'checked' : ''}><span>${label}</span></label>`;
@@ -68,12 +65,12 @@ function showLogin(message = '') {
   $('app').hidden = true;
   $('login').hidden = false;
   document.body.classList.remove('has-nav');
-  $('login').innerHTML = `${STAR}<div><h1>${esc(document.body.dataset.title)}</h1><p class="muted">${esc(document.body.dataset.subtitle)}</p></div>
+  $('login').innerHTML = `${languagePicker()}${STAR}<div><h1>${translate(document.body.dataset.title)}</h1><p class="muted">${translate(document.body.dataset.subtitle)}</p></div>
     ${message ? `<p class="note">${esc(message)}</p>` : ''}
-    <form>${field('E-Mail', 'email', '', 'type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required')}
-    <label class="field"><span>Passwort</span><input name="password" type="password" autocomplete="current-password" required></label>
-    <label class="check"><input type="checkbox" id="showPassword"><span>Passwort anzeigen</span></label>
-    <p class="note bad" id="loginError" role="alert" hidden></p><button class="main">Anmelden</button></form>`;
+    <form>${field(t`E-Mail`, 'email', '', 'type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required')}
+    <label class="field"><span>${t`Passwort`}</span><input name="password" type="password" autocomplete="current-password" required></label>
+    <label class="check"><input type="checkbox" id="showPassword"><span>${t`Passwort anzeigen`}</span></label>
+    <p class="note bad" id="loginError" role="alert" hidden></p><button class="main">${t`Anmelden`}</button></form>`;
   const form = $('login').querySelector('form');
   $('showPassword').onchange = e => { form.password.type = e.target.checked ? 'text' : 'password'; };
   form.onsubmit = async event => {
@@ -96,14 +93,14 @@ function showLogin(message = '') {
 function passwordSection(user) {
   const box = document.createElement('details');
   box.className = 'remove';
-  box.innerHTML = `<summary>Mein Passwort ändern</summary><form style="gap:16px"><input name="username" type="email" value="${esc(user.email)}" autocomplete="username" hidden>
-    <label class="field"><span>Bisheriges Passwort</span><input name="current" type="password" autocomplete="current-password" required></label>
-    <label class="field"><span>Neues Passwort</span><input name="next" type="password" autocomplete="new-password" minlength="8" required><small>Mindestens 8 Zeichen. Auf anderen Geräten wirst du abgemeldet.</small></label>
-    <div class="actions"><button>Passwort ändern</button></div></form>`;
+  box.innerHTML = `<summary>${t`Mein Passwort ändern`}</summary><form style="gap:16px"><input name="username" type="email" value="${esc(user.email)}" autocomplete="username" hidden>
+    <label class="field"><span>${t`Bisheriges Passwort`}</span><input name="current" type="password" autocomplete="current-password" required></label>
+    <label class="field"><span>${t`Neues Passwort`}</span><input name="next" type="password" autocomplete="new-password" minlength="8" required><small>${t`Mindestens 8 Zeichen. Auf anderen Geräten wirst du abgemeldet.`}</small></label>
+    <div class="actions"><button>${t`Passwort ändern`}</button></div></form>`;
   const form = box.querySelector('form');
   form.onsubmit = async event => {
     event.preventDefault();
-    if (await run(event.submitter, () => api('/me/password', 'PUT', { current_password: form.current.value, new_password: form.next.value }), 'Passwort geändert')) {
+    if (await run(event.submitter, () => api('/me/password', 'PUT', { current_password: form.current.value, new_password: form.next.value }), t`Passwort geändert`)) {
       form.reset();
       box.open = false;
     }

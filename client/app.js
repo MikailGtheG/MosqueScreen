@@ -240,8 +240,8 @@ function loadImage(hash) {
 function renderImages() {
   const wanted = inactive ? [] : (state?.images || []).filter(image => !image.until || image.until > now());
   for (const hash of images.keys()) if (!wanted.some(image => image.hash === hash)) images.delete(hash);
-  const slides = wanted.map(image => loadImage(image.hash)).filter(entry => entry.ready).map(entry => entry.img);
-  if (slides.length && state.images_mix) slides.push(null); // null steht für die Gebetszeiten
+  const ready = wanted.map(image => loadImage(image.hash)).filter(entry => entry.ready).map(entry => entry.img);
+  const slides = state?.images_mix ? ready.flatMap(img => [img, null]) : ready; // null steht für die Gebetszeiten
   const current = slides[Math.floor(now() / 1000 / IMAGE_SECONDS) % slides.length] || null;
   if (current && poster.firstChild !== current) poster.replaceChildren(current);
   if (!current) poster.replaceChildren();

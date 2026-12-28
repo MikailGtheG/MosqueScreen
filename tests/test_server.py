@@ -1,8 +1,10 @@
 """Startet den echten Server mit leerer Datenbank und einem Ersatz für die Fremd-APIs."""
 import datetime as dt
 import http.server
+import itertools
 import json
 import os
+import re
 import socket
 import sqlite3
 import struct
@@ -20,6 +22,9 @@ from zoneinfo import ZoneInfo
 SERVER = Path(__file__).resolve().parent.parent / "server"
 ADMIN = ("admin@example.test", "start-passwort-1")
 PORT, UPSTREAM_PORT = 18080, 18081
+# Diese Farben bekommen auf der Farben-Seite eigene Namen
+OWN_COLOUR_NAMES = {"Seitenhintergrund", "Hintergrund-Verlauf", "Hintergrund-Glow oben", "Hintergrund-Glow unten", "Kartenfläche", "Kartenrahmen", "Rahmen-Leuchten",
+                    "Countdown-Hervorhebung", "Gebetskarten Start", "Gebetskarten Ende", "Lauftext Start", "Lauftext Mitte", "Lauftext Ende"}
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -127,6 +132,31 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(call("GET", path)[0], 200, path)
         self.assertEqual(call("GET", "/api/gibt-es-nicht")[0], 404)
         self.assertEqual(call("GET", "/api/display/unbekannt"), (404, {"error": "client_not_found"}))
+
+    def test_translations(self):
+        """Jeder Text der Verwaltung ist in alle Sprachen übersetzt, mit denselben Platzhaltern."""
+        source = (SERVER / "public/assets/i18n.js").read_text(encoding="utf-8")
+        texts = {key: re.findall(r"'([^']*)'", values) for key, values in re.findall(r"^  '([^']+)': \[(.*)\],$", source, re.M)}
+        self.assertGreater(len(texts), 150)
+        for key, values in texts.items():
+            self.assertEqual(len(values), 3, key)
+            for value in values:
+                self.assertTrue(value.strip(), key)
+                self.assertEqual(set(re.findall(r"\{\d\}", value)), set(re.findall(r"\{\d\}", key)), key)
+        used = set()
+        for path in (SERVER / "public").rglob("*.js"):
+            for text in re.findall(r"\bt`((?:[^`$]|\$\{[^}]*\})*)`", path.read_text(encoding="utf-8")):
+                if path.name != "i18n.js":
+                    count = itertools.count()
+                    used.add(re.sub(r"\$\{[^}]*\}", lambda _: "{%d}" % next(count), text))
+        for path in (SERVER / "public").rglob("*.html"):
+            page = path.read_text(encoding="utf-8")
+            used |= set(re.findall(r"data-t>([^<]+)<", page)) | set(re.findall(r'data-(?:sub)?title="([^"]+)"', page))
+        for path in (SERVER / "src").glob("*.php"):
+            used |= set(re.findall(r"'validation_error', '([^']+)'\)", path.read_text(encoding="utf-8")))
+        used |= set(re.findall(r"label: '([^']+)'", (SERVER / "public/panel/theme-assets/theme-runtime.js").read_text(encoding="utf-8"))) - OWN_COLOUR_NAMES
+        self.assertGreater(len(used), 150)
+        self.assertEqual(used - set(texts), set())
 
     def test_hanging_upstream_does_not_block_server(self):
         call("GET", "/health")

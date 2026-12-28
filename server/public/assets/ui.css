@@ -33,14 +33,14 @@ a { color: inherit; }
 .page { max-width: 720px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 4px; color: var(--muted); text-decoration: none; }
-.back::before { content: ""; width: 9px; height: 9px; margin: 0 10px 0 4px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); }
+.back::before { content: ""; width: 9px; height: 9px; margin-inline: 4px 10px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); }
 
 /* Listen */
 .rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .rows a { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 10px 4px; border-bottom: 1px solid var(--line); text-decoration: none; }
 .rows a > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rows b { display: block; font-weight: 600; line-height: 1.35; }
-.state { flex: none; font-size: .875rem; color: var(--muted); text-align: right; }
+.state { flex: none; font-size: .875rem; color: var(--muted); text-align: end; }
 .state.ok { color: var(--ok); }
 .state.warn { color: var(--gold); }
 .state.bad { color: var(--danger); }
@@ -70,7 +70,7 @@ button:disabled { opacity: .55; cursor: default; }
 .save button { width: 100%; }
 .has-nav .save { bottom: calc(var(--nav) + env(safe-area-inset-bottom)); padding-bottom: 12px; }
 .remove { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
-.note { padding: 14px 16px; border-left: 4px solid var(--gold); background: var(--panel); }
+.note { padding: 14px 16px; border-inline-start: 4px solid var(--gold); background: var(--panel); }
 .note.bad { border-color: var(--danger); }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; margin: 0 0 24px; }
 .facts dt { color: var(--muted); }
@@ -92,15 +92,15 @@ button:disabled { opacity: .55; cursor: default; }
 .toast.bad { background: #ffd7d7; color: #4a0b0b; }
 
 @media (min-width: 900px) {
-  .has-nav { padding-left: 220px; }
-  .nav { inset: 0 auto 0 0; width: 220px; grid-auto-flow: row; align-content: start; padding: 72px 12px 0; border: 0; border-right: 1px solid var(--line); }
+  .has-nav { padding-inline-start: 220px; }
+  .nav { inset-block: 0; inset-inline: 0 auto; width: 220px; grid-auto-flow: row; align-content: start; padding: 72px 12px 0; border: 0; border-inline-end: 1px solid var(--line); }
   .nav a { flex-direction: row; justify-content: flex-start; gap: 12px; height: 48px; padding: 0 12px; font-size: 1rem; border-radius: 10px; }
   .nav a[aria-current] { background: var(--field); }
   .has-nav .page { padding-bottom: 40px; }
   .has-nav .save { bottom: 0; }
   .save button { width: auto; min-width: 200px; }
   .pair { grid-template-columns: 1fr 1fr; }
-  .toast { inset: auto 24px 24px auto; }
+  .toast { inset-block: auto 24px; inset-inline: auto 24px; }
 }
 @media (hover: hover) { .rows a:hover b { color: var(--gold); } }
 
@@ -148,3 +148,15 @@ details[open] > summary::after { margin-bottom: -4px; transform: rotate(225deg);
 .upload { position: relative; }
 .upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .upload:focus-within { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* Sprachwahl: zeigt das Kürzel, darüber liegt unsichtbar das Auswahlfeld */
+.lang { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 48px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; font-weight: 600; }
+.lang select { position: absolute; inset: 0; min-height: 0; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
+.lang:focus-within { outline: 3px solid var(--gold); outline-offset: 2px; }
+.login .lang { justify-self: end; }
+
+/* Arabisch: Schrift von rechts nach links */
+[dir=rtl] .back::before { transform: rotate(-135deg); }
+[dir=rtl] .switch input { transform: scaleX(-1); }
+[dir=rtl] :is([type=email], [type=password], [name=slug], [name=weather_api_key], #json) { direction: ltr; text-align: right; }
+[dir=rtl] .preview { direction: ltr; }

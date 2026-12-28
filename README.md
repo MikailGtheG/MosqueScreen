@@ -12,7 +12,7 @@ Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt belie
 - Türkisch und Deutsch, Wechsel alle 18 Sekunden
 - Mehrere Moscheen pro Server, jeweils mit eigenen Titeln, Texten und Farben
 - Läuft bei Verbindungsausfall mit den gespeicherten Gebetszeiten der nächsten Wochen weiter
-- Verwaltung für Handy und Rechner
+- Verwaltung für Handy und Rechner, auf Deutsch, Türkisch, Englisch und Arabisch
 - Schwarzer Start direkt in die Anzeige, Neustart bei Abstürzen und jede Nacht
 - Signiertes Fernupdate mit automatischer Rückkehr zur alten Version
 
@@ -215,7 +215,7 @@ sudo journalctl -b -u mosque-display
 
 **Auflösung:** Das Layout ist für 4K (3840 × 2160) entworfen und skaliert auf kleinere 16:9-Bildschirme bis 1366 × 768 mit.
 
-**Bilder im Vollbild:** Im Panel unter *Bilder* hochladen und „Anzeigen“ einschalten. Das Bild ersetzt die Gebetszeiten, bis es ausgeschaltet wird oder die Endzeit erreicht ist. Mehrere Bilder wechseln alle 20 Sekunden, auf Wunsch auch mit den Gebetszeiten. Das Panel verkleinert Fotos vor dem Hochladen. Gespeichert werden sie in der Datenbank und sind damit Teil jeder Sicherung.
+**Bilder im Vollbild:** Im Panel unter *Bilder* hochladen und „Anzeigen“ einschalten. Das Bild ersetzt die Gebetszeiten, bis es ausgeschaltet wird oder die Endzeit erreicht ist. Mehrere Bilder wechseln alle 20 Sekunden, auf Wunsch erscheinen nach jedem Bild die Gebetszeiten. Das Panel verkleinert Fotos vor dem Hochladen. Gespeichert werden sie in der Datenbank und sind damit Teil jeder Sicherung.
 
 **Uhrzeit:** Mit Verbindung gleicht das Display seine Uhr mit dem Server ab. Der Pi 4 hat keine Hardware-Uhr, der Pi 5 braucht dafür eine Batterie. Startet ein Pi ohne beides und ohne Netz, kann die Uhrzeit falsch sein. Das Display weist dann darauf hin.
 
@@ -234,6 +234,8 @@ python3 tests/test_display.py       # simuliert unter anderem Yatsı, Mitternach
 Die Tests legen eigene Datenbanken an und rühren `server/data/app.db` nicht an.
 
 `theme-runtime.js` liegt in `client/assets/` und `server/public/panel/theme-assets/` und muss in beiden Ordnern identisch sein. Die CI prüft das.
+
+Die Texte der Verwaltung stehen auf Deutsch im Code, als ``t`Speichern` ``, und mit allen Übersetzungen in `server/public/assets/i18n.js`. `test_server.py` meldet fehlende Übersetzungen.
 
 Die API ist in [docs/API.md](docs/API.md) beschrieben.
 
