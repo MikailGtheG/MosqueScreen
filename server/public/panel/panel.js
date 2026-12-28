@@ -39,6 +39,8 @@ async function edit(id) {
   try { c = (await api('/my-client-content?client_id=' + id)).content; }
   catch (error) { toast(error.message, true); return; }
   try { localStorage.setItem('MD_LAST_CLIENT', id); } catch { /* ohne Speicher weiter */ }
+  // Wer nur eine Moschee verwaltet, sieht ihren Namen in der Kopfzeile statt einer Auswahl.
+  if (clients.length === 1) document.querySelector('.bar strong').textContent = c.name;
   const save = '<div class="save"><button class="main" disabled>Gespeichert</button></div>';
   view.innerHTML = `${me.role === 'super_admin' ? `<a class="back" href="/admin#/moscheen/${id}">Verwaltung</a>` : ''}
     ${clients.length > 1 ? `<label class="field mosque"><span>Moschee</span><select id="clientSelect">${clients.map(x => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
