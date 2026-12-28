@@ -234,8 +234,9 @@ class DisplayTest(unittest.TestCase):
         order = []
         for _ in range(48):
             self.advance(self.now + timedelta(seconds=5))
-            if not order or order[-1] != self.poster():
-                order.append(self.poster())
+            shown = self.poster()
+            if not order or order[-1] != shown:
+                order.append(shown)
         self.assertTrue(all(None in pair for pair in zip(order, order[1:])), f"Gebetszeiten kommen nicht nach jedem Bild: {order}")
         self.show_images({})
         self.assertIsNone(self.poster())
