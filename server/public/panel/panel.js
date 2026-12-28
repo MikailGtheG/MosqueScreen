@@ -120,7 +120,7 @@ function endTime(choice) {
 
 function imageRow(image, slug) {
   const on = image.active && !image.expired;
-  const until = image.until && new Date(image.until).toLocaleString(LOCALE, { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const until = image.until && new Date(image.until).toLocaleString(LOCALE, { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return `<li data-id="${image.id}"><img src="/api/display/${encodeURIComponent(slug)}/image/${image.hash}" alt="${t`Hochgeladenes Bild`}" loading="lazy">
     <div>${toggle(t`Anzeigen`, 'active', on)}
     ${on ? `<label class="field"><span>${t`Wie lange?`}</span><select name="until">${until ? `<option value="keep" selected>${t`Bis ${until} Uhr`}</option>` : ''}

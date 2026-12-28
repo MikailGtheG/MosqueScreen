@@ -27,6 +27,11 @@ a { color: inherit; }
 /* Kopfzeile */
 .bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); background: var(--night); border-bottom: 1px solid var(--line); }
 .bar strong { flex: 1; min-width: 0; font-size: 1.05rem; line-height: 1.2; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .bar { gap: 8px; }
+  .bar strong { display: -webkit-box; overflow: hidden; font-size: .9rem; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .bar button { min-height: 44px; padding: 8px 12px; font-size: .9rem; }
+}
 .star { width: 30px; height: 30px; flex: none; }
 
 /* Inhalt */
