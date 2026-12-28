@@ -21,6 +21,7 @@ from gi.repository import Gdk, GLib, Gtk, WebKit  # noqa: E402
 URL = "http://localhost:5173/"
 DATA = Path("/var/lib/mosque-display")
 RESTART_MARKER = Path("/opt/mosque/restart-browser")
+FULL_HD = "1920x1080"
 SILENT_SECONDS = 300  # so lange darf die Seite sich nicht melden
 
 started = time.time()
@@ -47,6 +48,33 @@ def connectors():
     return states
 
 
+def screen_modes(listing):
+    """Argumente für xrandr: höchstens Full HD, denn in 4K ruckelt der Lauftext auf dem Raspberry Pi."""
+    outputs, name = {}, None
+    for line in listing.splitlines():
+        words = line.split()
+        if len(words) > 1 and words[1] in ("connected", "disconnected"):
+            name = words[0]
+            outputs[name] = [] if words[1] == "connected" else None
+        elif line.startswith("   ") and name and outputs[name] is not None:
+            outputs[name].append(words[0])
+    arguments = []
+    for name, modes in outputs.items():
+        arguments += ["--output", name]
+        if modes is None:
+            arguments.append("--off")
+        elif FULL_HD in modes and int(modes[0].split("x")[0]) > 1920:
+            arguments += ["--mode", FULL_HD]
+        else:
+            arguments.append("--auto")
+    return arguments
+
+
+def set_resolution():
+    listing = subprocess.run(["xrandr"], capture_output=True, text=True, check=False).stdout
+    subprocess.run(["xrandr", *screen_modes(listing)], check=False)
+
+
 def fit_window():
     monitors = Gdk.Display.get_default().get_monitors()
     if monitors.get_n_items() == 0:
@@ -57,13 +85,13 @@ def fit_window():
 
 
 def check_screen():
-    """Fernseher erst nach dem Gerät eingeschaltet: beste Auflösung übernehmen."""
+    """Fernseher erst nach dem Gerät eingeschaltet: passende Auflösung übernehmen."""
     global screens
     current = connectors()
     if current != screens:
         screens = current
         log(f"Bildschirme geändert: {current}")
-        subprocess.run(["xrandr", "--auto"], check=False)
+        set_resolution()
         GLib.timeout_add_seconds(2, lambda: fit_window() or False)
     return True
 
@@ -113,6 +141,7 @@ def on_policy(_view, decision, kind):
     return True
 
 
+set_resolution()
 if not Gtk.init_check():
     sys.exit("Kein Bildschirm verfügbar")
 loop = GLib.MainLoop()

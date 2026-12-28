@@ -44,7 +44,7 @@ class Machine:
             free.bind(("127.0.0.1", 0))
             self.port = free.getsockname()[1]
         self.process = subprocess.Popen([
-            "qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "3", "-m", "3072", "-vga", "none", "-device", "virtio-vga,xres=1920,yres=1080",
+            "qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "3", "-m", "3072", "-vga", "none", "-device", "virtio-vga,xres=3840,yres=2160" if name == "new_device" else "virtio-vga,xres=1920,yres=1080",
             "-display", "none", "-drive", f"file={folder / 'disk'},if=virtio", "-drive", f"file={folder / 'seed'},if=virtio,format=raw",
             "-nic", f"user,model=virtio,hostfwd=tcp:127.0.0.1:{self.port}-:22", "-qmp", f"unix:{folder / 'qmp'},server=on,wait=off", "-usb", "-device", "usb-kbd"])
         for _ in range(50):
@@ -201,7 +201,7 @@ class DeviceTest(test_server.ServerTest):
             self.fail(f"Nach dem Neustart erscheint keine Anzeige: {steps}")
         print(f"\nAnzeige {time.time() - started:.1f} s nach dem Neustart, Verlauf: {steps}", flush=True)
         # Das BIOS der virtuellen Maschine zeigt kurz eigenen Text, bevor Debian startet
-        self.assertEqual([step for step in seen if step[0] == (1920, 1080)], [], "Beim Start ist etwas anderes als Schwarz zu sehen")
+        self.assertEqual([step for step in seen if step[0][0] >= 1920], [], "Beim Start ist etwas anderes als Schwarz zu sehen")
         self.vm.wait_for_ssh()
         self.assertNotEqual(self.vm.ssh("cat /proc/sys/kernel/random/boot_id"), boot)
         self.wait_for_display()
