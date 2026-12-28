@@ -218,11 +218,44 @@ function findNextPrayer(iso) {
   return { at, time: next.time, tr: `${next.label_tr || ''}${next.suffix_tr || ''}`, de: `${next.label_de || ''}${next.suffix_de || ''}` };
 }
 
+// Bilder im Vollbild. Ein Bild erscheint erst, wenn es vollständig geladen ist, bis dahin bleiben die Gebetszeiten.
+const IMAGE_SECONDS = 20;
+const images = new Map();
+const poster = document.createElement('div');
+poster.id = 'poster';
+poster.hidden = true;
+document.body.append(poster);
+
+function loadImage(hash) {
+  const known = images.get(hash);
+  if (known && (known.ready || known.retryAt > Date.now())) return known;
+  const entry = { img: new Image(), ready: false, retryAt: Date.now() + 30_000 };
+  entry.img.alt = '';
+  entry.img.src = `${API_BASE}/display/${encodeURIComponent(CLIENT_ID)}/image/${hash}`;
+  entry.img.decode().then(() => { entry.ready = true; renderImages(); }).catch(() => {});
+  images.set(hash, entry);
+  return entry;
+}
+
+function renderImages() {
+  const wanted = inactive ? [] : (state?.images || []).filter(image => !image.until || image.until > now());
+  for (const hash of images.keys()) if (!wanted.some(image => image.hash === hash)) images.delete(hash);
+  const slides = wanted.map(image => loadImage(image.hash)).filter(entry => entry.ready).map(entry => entry.img);
+  if (slides.length && state.images_mix) slides.push(null); // null steht für die Gebetszeiten
+  const current = slides[Math.floor(now() / 1000 / IMAGE_SECONDS) % slides.length] || null;
+  if (current && poster.firstChild !== current) poster.replaceChildren(current);
+  if (!current) poster.replaceChildren();
+  poster.hidden = !current;
+  // Verdeckte Seite ganz ausblenden, sonst rechnet der Lauftext unsichtbar weiter.
+  document.querySelector('.page').hidden = !!current;
+}
+
 // Läuft jede Sekunde und braucht kein Netz.
 function tick() {
   const { iso, time } = localParts();
   $('clock').textContent = time;
   renderOfflineNote();
+  renderImages();
   if (!state) return;
   const next = findNextPrayer(iso);
   const nextId = next ? `${iso}:${next.at}` : 'none';

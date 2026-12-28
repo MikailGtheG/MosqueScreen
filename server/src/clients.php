@@ -56,7 +56,7 @@ function save_client(array $input, ?array $old = null): array {
         'name'=>$name, 'slug'=>slugify($text('slug', '') ?: $name), 'location_id'=>$locationId, 'weather_city'=>$city, 'weather_api_key'=>$weatherKey,
         'ticker_text'=>(string)($input['ticker_text'] ?? $old['ticker_text'] ?? $name),
         'announcement_text'=>(string)($input['announcement_text'] ?? $old['announcement_text'] ?? ''),
-        'announcement_active'=>$flag('announcement_active', 0),
+        'announcement_active'=>$flag('announcement_active', 0), 'images_mix'=>$flag('images_mix', 0),
         'display_title_top'=>$text('display_title_top', $name), 'display_title_bottom'=>$text('display_title_bottom', ''),
         'is_active'=>$flag('is_active', 1), 'updated_at'=>now_iso(),
     ];
@@ -76,12 +76,13 @@ function client_content_array(array $client): array {
         'client_id'=>(int)$client['id'], 'slug'=>$client['slug'], 'name'=>$client['name'], 'ticker_text'=>$client['ticker_text'],
         'display_title_top'=>$client['display_title_top'], 'display_title_bottom'=>$client['display_title_bottom'],
         'announcement_text'=>$client['announcement_text'], 'announcement_active'=>(int)$client['announcement_active'] === 1,
+        'images'=>images_for_client((int)$client['id']), 'images_mix'=>(int)$client['images_mix'] === 1,
     ];
 }
 
 /** Ändert nur die Felder, die ein client_admin bearbeiten darf. */
 function update_client_content(int $clientId, array $input): array {
-    $allowed = ['ticker_text', 'display_title_top', 'display_title_bottom', 'announcement_text', 'announcement_active'];
+    $allowed = ['ticker_text', 'display_title_top', 'display_title_bottom', 'announcement_text', 'announcement_active', 'images_mix'];
     $client = find_client_by_id($clientId) ?? fail(404, 'client_not_found');
     return client_content_array(save_client(array_intersect_key($input, array_flip($allowed)), $client));
 }

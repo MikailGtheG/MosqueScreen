@@ -31,6 +31,13 @@ function my_client_or_fail(array $user, mixed $requested): array {
     return visible_clients($user)[0] ?? fail(404, 'no_client_assigned');
 }
 
+function image_for_user_or_fail(int $id): array {
+    $user = require_user();
+    $image = find_image_or_fail($id);
+    require_client_access($user, (int)$image['client_id']);
+    return $image;
+}
+
 function managed_user_or_fail(string $id): array {
     require_super_admin();
     return find_user_by_id((int)$id) ?? fail(404, 'user_not_found');
@@ -62,6 +69,7 @@ return [
         $client = active_client_or_fail($slug);
         return data(['client_id'=>$client['slug']] + theme_for_client_id((int)$client['id']));
     }],
+    ['GET', '/display/{slug}/image/{slug}', fn($slug, $hash) => send_image((int)active_client_or_fail($slug)['id'], $hash)],
     ['GET', '/version/{slug}', function ($slug) {
         $client = active_client_or_fail($slug);
         return data(['version'=>(string)$client['content_version'], 'client_id'=>$client['slug'], 'time'=>server_time_ms()]);
@@ -108,6 +116,23 @@ return [
         client_for_user_or_fail(require_user(), (int)$id);
         delete_theme_for_client_id((int)$id);
         return ok(theme_for_client_id((int)$id));
+    }],
+
+    // Bilder im Vollbild
+    ['POST', '/clients/{id}/images', function ($id) {
+        client_for_user_or_fail(require_user(), (int)$id);
+        add_image((int)$id, file_get_contents('php://input') ?: '');
+        return created(['ok'=>true, 'images'=>images_for_client((int)$id)]);
+    }],
+    ['PUT', '/images/{id}', function ($id) {
+        $image = image_for_user_or_fail((int)$id);
+        update_image($image, request_json());
+        return ok(['images'=>images_for_client((int)$image['client_id'])]);
+    }],
+    ['DELETE', '/images/{id}', function ($id) {
+        $image = image_for_user_or_fail((int)$id);
+        delete_image($image);
+        return ok(['images'=>images_for_client((int)$image['client_id'])]);
     }],
 
     // Geräte und Fernupdate

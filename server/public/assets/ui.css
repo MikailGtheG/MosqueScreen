@@ -130,3 +130,15 @@ summary { list-style: none; justify-content: space-between; }
 summary::-webkit-details-marker { display: none; }
 summary::after { content: ""; width: 9px; height: 9px; margin: 0 8px 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 details[open] > summary::after { margin-bottom: -4px; transform: rotate(225deg); }
+
+/* Bilder im Vollbild */
+.images { display: grid; gap: 12px; margin-bottom: 32px; padding-bottom: 28px; border-bottom: 1px solid var(--line); }
+.images ul { display: grid; gap: 20px; margin: 0; padding: 0; list-style: none; }
+.images li { display: grid; gap: 10px; }
+.images li > div { display: grid; gap: 10px; justify-items: start; }
+.images li img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; background: #000; }
+.images .field { width: 100%; }
+.upload { position: relative; }
+.upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.upload:focus-within { outline: 3px solid var(--gold); outline-offset: 2px; }
+@media (min-width: 700px) { .images li { grid-template-columns: 1fr 1fr; gap: 20px; } }

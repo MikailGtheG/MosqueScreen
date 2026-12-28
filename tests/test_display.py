@@ -9,9 +9,12 @@ from zoneinfo import ZoneInfo
 
 from playwright.sync_api import sync_playwright
 
+from test_server import png
+
 ZONE = ZoneInfo("Europe/Berlin")
 CLIENT = Path(__file__).resolve().parent.parent / "client"
 TIMES = {"fajr": "06:33", "sun": "08:30", "dhuhr": "12:38", "asr": "14:16", "maghrib": "16:35", "isha": "18:19"}
+PNG = png((200, 30, 30))
 CORS = {"Access-Control-Allow-Origin": "*"}
 
 
@@ -61,6 +64,7 @@ class DisplayTest(unittest.TestCase):
 
     def open(self, start, days=30, pi_ahead=0, size=(3840, 2160), zone="Europe/Berlin"):
         self.now, self.days, self.mode, self.version, self.requests, self.errors = start, days, "ok", "1", 0, []
+        self.extra, self.image_status = {}, 200
         self.context = self.browser.new_context(viewport={"width": size[0], "height": size[1]}, timezone_id=zone)
         self.pending = []
         self.addCleanup(self.close, self.context, self.pending)
@@ -90,12 +94,16 @@ class DisplayTest(unittest.TestCase):
             return None
         if self.mode == "inactive":
             return route.fulfill(status=404, json={"error": "client_not_found"}, headers=CORS)
+        if "/image/" in url:
+            if self.image_status != 200:
+                return route.fulfill(status=self.image_status)
+            return route.fulfill(body=PNG, content_type="image/png")
         if url.endswith("/theme"):
             body = {"theme": {}, "version": None}
         elif "/version/" in url:
             body = {"version": self.version, "time": int(self.now.timestamp() * 1000)}
         else:
-            body = payload(self.now, self.days, self.version)
+            body = payload(self.now, self.days, self.version) | getattr(self, "extra", {})
         route.fulfill(json=body, headers=CORS)
 
     def advance(self, until):
@@ -174,6 +182,55 @@ class DisplayTest(unittest.TestCase):
         self.mode = "ok"
         self.advance(clock(15, 1, 20))
         self.assertFalse(self.page.locator("#inactive-note").is_visible())
+
+    def poster(self):
+        """Nummer des gezeigten Bildes, None bei Gebetszeiten."""
+        shown = self.page.locator("#poster").is_visible()
+        self.assertNotEqual(shown, self.page.locator(".page").is_visible())
+        return self.page.locator("#poster img").get_attribute("src")[-1] if shown else None
+
+    def show_images(self, until, **extra):
+        self.version = str(int(self.version) + 1)
+        self.extra = {"images": [{"hash": hash_, "until": end and int(end.timestamp() * 1000)} for hash_, end in until.items()], **extra}
+        self.advance(self.now + timedelta(seconds=15))
+        self.page.wait_for_timeout(500)
+
+    def test_images(self):
+        self.open(clock(15, 0))
+        self.assertIsNone(self.poster())
+        self.show_images({"a": clock(15, 10)})
+        self.assertEqual(self.poster(), "a")
+        self.assertEqual(self.page.locator("#poster img").bounding_box(), {"x": 0, "y": 0, "width": 3840, "height": 2160})
+        # Endzeit gilt auch ohne Verbindung
+        self.mode = "off"
+        self.advance(clock(15, 9, 50))
+        self.assertEqual(self.poster(), "a")
+        self.advance(clock(15, 10, 5))
+        self.assertIsNone(self.poster())
+
+        def seen():
+            found = []
+            for _ in range(12):
+                self.advance(self.now + timedelta(seconds=10))
+                found.append(self.poster())
+            return set(found)
+        self.mode = "ok"
+        self.show_images({"a": None, "b": None})
+        self.assertEqual(seen(), {"a", "b"})
+        self.show_images({"a": None, "b": None}, images_mix=True)
+        self.assertEqual(seen(), {"a", "b", None})
+        self.show_images({})
+        self.assertIsNone(self.poster())
+        self.assertEqual(self.errors, [])
+
+    def test_image_that_does_not_load(self):
+        self.open(clock(15, 0))
+        self.image_status = 500
+        self.show_images({"a": None})
+        self.assertIsNone(self.poster(), "Schwarzer Bildschirm statt Gebetszeiten")
+        self.image_status = 200
+        self.advance(clock(15, 1, 30))
+        self.assertEqual(self.poster(), "a")
 
     def test_ticker_speed(self):
         """Der Lauftext braucht auf jedem Bildschirm gleich lang, auch wenn das Layout verspätet lädt."""

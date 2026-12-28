@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 function db(): PDO {
     static $pdo = null;
@@ -19,6 +19,7 @@ function db(): PDO {
         in_write_transaction($db, function () use ($db) {
             if (schema_version($db) < 1) migrate_to_1($db);
             if (schema_version($db) < 2) migrate_to_2($db);
+            if (schema_version($db) < 3) migrate_to_3($db);
         });
     }
     if (!has_active_super_admin($db)) {
@@ -144,6 +145,22 @@ function migrate_to_2(PDO $db): void {
         last_seen TEXT NOT NULL
     )");
     $db->exec('PRAGMA user_version = 2');
+}
+
+/** Bilder im Vollbild. */
+function migrate_to_3(PDO $db): void {
+    $db->exec('CREATE TABLE client_images (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+        hash TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 0,
+        until INTEGER NULL,
+        data BLOB NOT NULL,
+        UNIQUE (client_id, hash)
+    )');
+    add_missing_columns($db, 'clients', ['images_mix'=>'INTEGER NOT NULL DEFAULT 0']);
+    $db->exec('PRAGMA user_version = 3');
 }
 
 /** Übernimmt den Text aus der früheren Tabelle announcements. Die Tabelle selbst bleibt unangetastet. */

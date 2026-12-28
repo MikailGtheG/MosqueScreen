@@ -8,6 +8,7 @@ Digitale Gebetszeiten-Anzeige für Moscheen. Ein zentraler Server versorgt belie
 
 - Tägliche Gebetszeiten nach Diyanet-Orts-ID, Countdown bis zur nächsten Gebetszeit, gregorianisches und Hidschri-Datum
 - Wetter, Lauftext und Ankündigung
+- Bilder im Vollbild für Cenaze, Mevlüt oder Veranstaltungen, auf Wunsch mit Endzeit
 - Türkisch und Deutsch, Wechsel alle 18 Sekunden
 - Mehrere Moscheen pro Server, jeweils mit eigenen Titeln, Texten und Farben
 - Läuft bei Verbindungsausfall mit den gespeicherten Gebetszeiten der nächsten Wochen weiter
@@ -68,7 +69,7 @@ ADMIN_EMAIL="ich@example.com" ADMIN_PASSWORD="ein-langes-passwort" \
 | Adresse | Zweck |
 |---|---|
 | `http://localhost:8080/admin` | Super-Admin: Moscheen, Benutzer, Geräte |
-| `http://localhost:8080/panel` | Für Verwalter: Texte, Titel, Farben |
+| `http://localhost:8080/panel` | Für Verwalter: Bilder, Texte, Titel, Farben |
 | `http://localhost:8080/health` | Statusprüfung |
 | `http://localhost:5173` | Display zum Testen (nur Docker) |
 
@@ -213,6 +214,8 @@ sudo journalctl -b -u mosque-display
 - Zum Testen lassen sich Werte per URL überschreiben: `?client=...&lang=de&apiBase=...`
 
 **Auflösung:** Das Layout ist für 4K (3840 × 2160) entworfen und skaliert auf kleinere 16:9-Bildschirme bis 1366 × 768 mit.
+
+**Bilder im Vollbild:** Im Panel hochladen und anhaken. Das Bild ersetzt die Gebetszeiten, bis der Haken weg oder die Endzeit erreicht ist. Mehrere Bilder wechseln alle 20 Sekunden, auf Wunsch auch mit den Gebetszeiten. Das Panel verkleinert Fotos vor dem Hochladen. Gespeichert werden sie in der Datenbank und sind damit Teil jeder Sicherung.
 
 **Uhrzeit:** Mit Verbindung gleicht das Display seine Uhr mit dem Server ab. Der Pi 4 hat keine Hardware-Uhr, der Pi 5 braucht dafür eine Batterie. Startet ein Pi ohne beides und ohne Netz, kann die Uhrzeit falsch sein. Das Display weist dann darauf hin.
 

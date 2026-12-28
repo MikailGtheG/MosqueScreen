@@ -17,8 +17,8 @@ async function api(path, method = 'GET', body) {
   let res;
   try {
     res = await fetch('/api' + path, {
-      method, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json', ...(session.token ? { Authorization: 'Bearer ' + session.token } : {}) },
+      method, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
+      headers: { 'Content-Type': body instanceof Blob ? body.type : 'application/json', ...(session.token ? { Authorization: 'Bearer ' + session.token } : {}) },
     });
   } catch { throw new Error('Keine Verbindung zum Server.'); }
   const data = await res.json().catch(() => ({}));

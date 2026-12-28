@@ -14,6 +14,7 @@ Alle Pfade funktionieren mit und ohne das Präfix `/api`. Geschützte Endpunkte 
 GET /api/health
 GET /api/display/{slug}
 GET /api/display/{slug}/theme
+GET /api/display/{slug}/image/{hash}
 GET /api/version/{slug}
 ```
 
@@ -39,6 +40,9 @@ PUT    /api/my-client-content
 GET    /api/clients/{id}/theme
 PUT    /api/clients/{id}/theme
 DELETE /api/clients/{id}/theme
+POST   /api/clients/{id}/images   Bilddatei als Inhalt (JPG, PNG, WebP, höchstens 5 MB)
+PUT    /api/images/{id}           {"active": true, "until_local": "2026-12-29T18:00"}
+DELETE /api/images/{id}
 ```
 
 ```json
@@ -48,7 +52,8 @@ DELETE /api/clients/{id}/theme
   "display_title_bottom": "Duisburg",
   "ticker_text": "Willkommen",
   "announcement_text": "Heute Vortrag nach Isha",
-  "announcement_active": true
+  "announcement_active": true,
+  "images_mix": false
 }
 ```
 

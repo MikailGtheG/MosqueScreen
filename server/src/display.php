@@ -18,6 +18,8 @@ function display_payload_for_client(array $client): array {
         'display_title_bottom'=>$client['display_title_bottom'],
         'announcement_text'=>$client['announcement_text'],
         'announcement_active'=>(int)$client['announcement_active'],
+        'images'=>display_images((int)$client['id']),
+        'images_mix'=>(int)$client['images_mix'] === 1,
         'updated_at'=>now_iso(),
         'time'=>server_time_ms(),
     ];

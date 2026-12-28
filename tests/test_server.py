@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import sqlite3
+import struct
 import subprocess
 import tempfile
 import threading
@@ -12,6 +13,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -45,8 +47,15 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(body).encode())
 
 
+def png(colour):
+    """Kleinstes gültiges PNG mit einem Pixel."""
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\0" + bytes(colour))) + chunk(b"IEND", b"")
+
+
 def call(method, path, body=None, token=None):
-    request = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method, data=json.dumps(body).encode() if body is not None else None)
+    data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
+    request = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method, data=data)
     if token:
         request.add_header("Authorization", "Bearer " + token)
     try:
@@ -186,6 +195,51 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(call("DELETE", f"/api/users/{uid}", token=admin)[0], 200)
         call("POST", "/api/auth/logout", {}, admin)
         self.assertEqual(call("GET", "/api/me", token=admin)[0], 401)
+
+    def test_images(self):
+        admin = self.login()
+        display = lambda: call("GET", "/api/display/moschee-duisburg")[1]
+        change = lambda image, body, token=admin: call("PUT", f"/api/images/{image['id']}", body, token)
+        self.assertEqual((display()["images"], display()["images_mix"]), ([], False))
+        for bad in (b"", b"<svg onload=alert(1)>", b"GIF89a" + bytes(20)):
+            self.assertEqual(call("POST", "/api/clients/1/images", bad, admin)[0], 422)
+        status, data = call("POST", "/api/clients/1/images", png((255, 0, 0)), admin)
+        self.assertEqual(status, 201, data)
+        self.assertEqual(call("POST", "/api/clients/1/images", png((255, 0, 0)), admin)[0], 422, "Doppeltes Bild")
+        image = data["images"][0]
+        self.assertEqual((image["active"], display()["images"]), (False, []))
+
+        before = display()["app"]["version"]
+        self.assertEqual(change(image, {"active": True})[0], 200)
+        self.assertEqual(display()["images"], [{"hash": image["hash"], "until": None}])
+        self.assertNotEqual(display()["app"]["version"], before)
+        with opener.open(f"http://127.0.0.1:{PORT}/api/display/moschee-duisburg/image/{image['hash']}") as response:
+            self.assertEqual((response.read(), response.headers["Content-Type"]), (png((255, 0, 0)), "image/png"))
+            self.assertIn("immutable", response.headers["Cache-Control"])
+
+        # Endzeit in der Zeitzone des Servers
+        soon = dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(second=0, microsecond=0) + dt.timedelta(hours=2)
+        self.assertEqual(change(image, {"until_local": soon.strftime("%Y-%m-%dT%H:%M")})[1]["images"][0]["until"], soon.timestamp() * 1000)
+        self.assertEqual(change(image, {"until_local": "2020-01-01T10:00"})[0], 422)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE client_images SET until = 1000")
+        self.assertEqual(display()["images"], [])
+        self.assertIsNone(change(image, {"active": True})[1]["images"][0]["until"], "Abgelaufene Endzeit bleibt beim Anhaken stehen")
+        self.assertEqual(call("PUT", "/api/my-client-content", {"client_id": 1, "images_mix": True}, admin)[1]["content"]["images_mix"], True)
+        self.assertTrue(display()["images_mix"])
+
+        # Verwalter einer anderen Moschee dürfen nichts daran ändern
+        other = call("POST", "/api/clients", {"name": "Andere"}, admin)[1]["client"]
+        call("POST", "/api/users", {"email": "user@example.test", "password": "passwort-1", "client_ids": [other["id"]]}, admin)
+        token = self.login("user@example.test", "passwort-1")
+        self.assertEqual(change(image, {"active": False}, token)[0], 403)
+        self.assertEqual(call("DELETE", f"/api/images/{image['id']}", token=token)[0], 403)
+        self.assertEqual(call("POST", "/api/clients/1/images", png((0, 0, 255)), token)[0], 403)
+        self.assertEqual(call("POST", "/api/clients/1/images", png((0, 0, 255)))[0], 401)
+        self.assertEqual(call("GET", f"/api/display/andere/image/{image['hash']}")[0], 404)
+
+        self.assertEqual(call("DELETE", f"/api/images/{image['id']}", token=admin)[1]["images"], [])
+        self.assertEqual(display()["images"], [])
 
     def test_client_fields(self):
         admin = self.login()
