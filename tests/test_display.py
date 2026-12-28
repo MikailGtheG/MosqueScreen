@@ -198,6 +198,7 @@ class DisplayTest(unittest.TestCase):
         """Nummer des gezeigten Bildes, None bei Gebetszeiten."""
         shown = self.page.locator("#poster").is_visible()
         self.assertNotEqual(shown, self.page.locator(".page").is_visible())
+        self.assertNotEqual(shown, self.page.locator(".lion").is_visible(), "Der Löwe gehört nur zu den Gebetszeiten")
         return self.page.locator("#poster img").get_attribute("src")[-1] if shown else None
 
     def show_images(self, until, **extra):
