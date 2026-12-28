@@ -11,41 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-import gi
-
-gi.require_version("Gdk", "4.0")
-gi.require_version("Gtk", "4.0")
-gi.require_version("WebKit", "6.0")
-from gi.repository import Gdk, GLib, Gtk, WebKit  # noqa: E402
-
-URL = "http://localhost:5173/"
-DATA = Path("/var/lib/mosque-display")
-RESTART_MARKER = Path("/opt/mosque/restart-browser")
 FULL_HD = "1920x1080"
-SILENT_SECONDS = 300  # so lange darf die Seite sich nicht melden
-
-started = time.time()
-silent_since = time.monotonic()
-
-
-def log(text):
-    print(text, flush=True)
-
-
-def quit_for_restart(reason):
-    log(f"Neustart der Anzeige: {reason}")
-    loop.quit()
-
-
-def connectors():
-    """Angeschlossene Bildschirme laut Kernel, ohne den Bildschirm selbst abzufragen."""
-    states = {}
-    for path in Path("/sys/class/drm").glob("card*-*/status"):
-        try:
-            states[path.parent.name] = path.read_text().strip()
-        except OSError:
-            pass
-    return states
 
 
 def screen_modes(listing):
@@ -75,6 +41,45 @@ def set_resolution():
     subprocess.run(["xrandr", *screen_modes(listing)], check=False)
 
 
+# Vor dem Laden von GTK, denn schon dabei liest es die Größe des Bildschirms ein.
+set_resolution()
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+gi.require_version("WebKit", "6.0")
+from gi.repository import Gdk, GLib, Gtk, WebKit  # noqa: E402
+
+URL = "http://localhost:5173/"
+DATA = Path("/var/lib/mosque-display")
+RESTART_MARKER = Path("/opt/mosque/restart-browser")
+SILENT_SECONDS = 300  # so lange darf die Seite sich nicht melden
+
+started = time.time()
+silent_since = time.monotonic()
+
+
+def log(text):
+    print(text, flush=True)
+
+
+def quit_for_restart(reason):
+    log(f"Neustart der Anzeige: {reason}")
+    loop.quit()
+
+
+def connectors():
+    """Angeschlossene Bildschirme laut Kernel, ohne den Bildschirm selbst abzufragen."""
+    states = {}
+    for path in Path("/sys/class/drm").glob("card*-*/status"):
+        try:
+            states[path.parent.name] = path.read_text().strip()
+        except OSError:
+            pass
+    return states
+
+
 def fit_window():
     monitors = Gdk.Display.get_default().get_monitors()
     if monitors.get_n_items() == 0:
@@ -85,14 +90,10 @@ def fit_window():
 
 
 def check_screen():
-    """Fernseher erst nach dem Gerät eingeschaltet: passende Auflösung übernehmen."""
-    global screens
-    current = connectors()
-    if current != screens:
-        screens = current
-        log(f"Bildschirme geändert: {current}")
-        set_resolution()
-        GLib.timeout_add_seconds(2, lambda: fit_window() or False)
+    """Fernseher erst nach dem Gerät eingeschaltet oder gewechselt: mit passender Auflösung neu anfangen."""
+    if connectors() != screens:
+        quit_for_restart("Bildschirm geändert")
+        return False
     return True
 
 
@@ -141,7 +142,6 @@ def on_policy(_view, decision, kind):
     return True
 
 
-set_resolution()
 if not Gtk.init_check():
     sys.exit("Kein Bildschirm verfügbar")
 loop = GLib.MainLoop()

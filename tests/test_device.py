@@ -164,6 +164,8 @@ class DeviceTest(test_server.ServerTest):
     def assert_only_display(self):
         image = self.vm.screen("anzeige")
         self.assertEqual(image.size, (1920, 1080))
+        # Das Fenster ist genau so groß wie der Bildschirm, sonst wäre nur ein Ausschnitt zu sehen
+        self.assertEqual(self.vm.ssh("journalctl -b -u mosque-display -o cat | grep ^Bildschirm: | tail -1"), "Bildschirm: 1920 x 1080")
         self.assertGreater(bright_share(image), 0.5, "Der Bildschirm ist leer")
         programs = self.vm.ssh("ps -eo comm= | sort -u").split()
         for name in ("lightdm", "gdm3", "openbox", "epiphany", "gnome-shell"):
