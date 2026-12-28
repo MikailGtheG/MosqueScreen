@@ -12,7 +12,6 @@ function images_for_client(int $clientId): array {
     return array_map(fn($row) => [
         'id'=>(int)$row['id'], 'hash'=>$row['hash'], 'active'=>(bool)$row['active'],
         'until'=>$row['until'] === null ? null : (int)$row['until'] * 1000,
-        'until_local'=>$row['until'] === null ? '' : date('Y-m-d\TH:i', (int)$row['until']),
         'expired'=>$row['until'] !== null && (int)$row['until'] <= time(),
     ], $stmt->fetchAll());
 }
@@ -44,11 +43,12 @@ function add_image(int $clientId, string $data): void {
 
 /** Ändert Haken und Endzeit. Eine leere Endzeit zeigt das Bild, bis der Haken entfernt wird. */
 function update_image(array $image, array $input): void {
-    if (array_key_exists('until_local', $input)) {
-        $until = null;
-        if ((string)$input['until_local'] !== '') {
-            $date = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', (string)$input['until_local']) ?: fail(422, 'validation_error', 'Die Endzeit ist ungültig.');
-            $until = $date->getTimestamp();
+    if (array_key_exists('until', $input)) {
+        // Zeitstempel in Millisekunden, damit die Zeitzone des Handys keine Rolle spielt
+        $until = $input['until'];
+        if ($until !== null) {
+            if (!is_int($until)) fail(422, 'validation_error', 'Die Endzeit ist ungültig.');
+            $until = intdiv($until, 1000);
             if ($until <= time()) fail(422, 'validation_error', 'Die Endzeit liegt in der Vergangenheit.');
         }
         db()->prepare('UPDATE client_images SET until=:until WHERE id=:id')->execute([':until'=>$until, ':id'=>$image['id']]);

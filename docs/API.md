@@ -41,7 +41,7 @@ GET    /api/clients/{id}/theme
 PUT    /api/clients/{id}/theme
 DELETE /api/clients/{id}/theme
 POST   /api/clients/{id}/images   Bilddatei als Inhalt (JPG, PNG, WebP, höchstens 5 MB)
-PUT    /api/images/{id}           {"active": true, "until_local": "2026-12-29T18:00"}
+PUT    /api/images/{id}           {"active": true, "until": 1798563600000}
 DELETE /api/images/{id}
 ```
 

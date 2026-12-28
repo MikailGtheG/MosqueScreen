@@ -247,10 +247,9 @@ class ServerTest(unittest.TestCase):
             self.assertEqual((response.read(), response.headers["Content-Type"]), (png((255, 0, 0)), "image/png"))
             self.assertIn("immutable", response.headers["Cache-Control"])
 
-        # Endzeit in der Zeitzone des Servers
-        soon = dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(second=0, microsecond=0) + dt.timedelta(hours=2)
-        self.assertEqual(change(image, {"until_local": soon.strftime("%Y-%m-%dT%H:%M")})[1]["images"][0]["until"], soon.timestamp() * 1000)
-        self.assertEqual(change(image, {"until_local": "2020-01-01T10:00"})[0], 422)
+        soon = (int(time.time()) + 7200) * 1000
+        self.assertEqual(change(image, {"until": soon})[1]["images"][0]["until"], soon)
+        self.assertEqual((change(image, {"until": 1000})[0], change(image, {"until": "morgen"})[0]), (422, 422))
         with sqlite3.connect(self.db) as db:
             db.execute("UPDATE client_images SET until = 1000")
         self.assertEqual(display()["images"], [])

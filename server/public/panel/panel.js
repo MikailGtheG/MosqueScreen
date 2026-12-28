@@ -108,14 +108,14 @@ async function shrink(file) {
   throw new Error(t`Das Bild lässt sich nicht klein genug speichern.`);
 }
 
-// Auswahl, wie lange ein Bild zu sehen ist, als Text für den Server ("2026-12-29T18:00").
+// Auswahl, wie lange ein Bild zu sehen ist, als Zeitstempel. null heißt: bis es ausgeschaltet wird.
 const localTime = date => new Date(date - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 function endTime(choice) {
   const date = new Date();
   if (choice === '2h') date.setHours(date.getHours() + 2);
-  if (choice === 'heute') date.setHours(23, 59);
-  if (choice === 'morgen') { date.setDate(date.getDate() + 1); date.setHours(23, 59); }
-  return choice === '' ? '' : localTime(date);
+  if (choice === 'heute') date.setHours(23, 59, 0, 0);
+  if (choice === 'morgen') { date.setDate(date.getDate() + 1); date.setHours(23, 59, 0, 0); }
+  return choice === '' ? null : date.getTime();
 }
 
 function imageRow(image, slug) {
@@ -153,10 +153,10 @@ function renderImages(content) {
     part('[name=until]').onchange = event => {
       const own = event.target.value === 'eigene';
       part('[name=custom]').parentElement.hidden = part('.apply').hidden = !own;
-      if (!own && event.target.value !== 'keep') change({ until_local: endTime(event.target.value) }, t`Übernommen`);
+      if (!own && event.target.value !== 'keep') change({ until: endTime(event.target.value) }, t`Übernommen`);
     };
     part('.apply').onclick = () => {
-      if (part('[name=custom]').value) change({ until_local: part('[name=custom]').value }, t`Übernommen`); else toast(t`Bitte Datum und Uhrzeit wählen.`, true);
+      if (part('[name=custom]').value) change({ until: new Date(part('[name=custom]').value).getTime() }, t`Übernommen`); else toast(t`Bitte Datum und Uhrzeit wählen.`, true);
     };
   });
   const mix = box.querySelector('[name=mix]');
