@@ -196,6 +196,14 @@ sudo bash kiosk/install.sh status
 sudo journalctl -b -u mosque-display
 ```
 
+Ruckelt die Anzeige, schreibt sie die Bilder pro Sekunde bis zum nächsten Neustart des Geräts ins Protokoll:
+
+```bash
+sudo mkdir -p /run/systemd/system/mosque-display.service.d
+printf '[Service]\nEnvironment=MOSQUE_FPS=1\n' | sudo tee /run/systemd/system/mosque-display.service.d/fps.conf
+sudo systemctl daemon-reload && sudo systemctl restart mosque-display
+```
+
 ## Display konfigurieren
 
 `client/config.json`, auf dem Gerät `/opt/mosque/current/config.json`:

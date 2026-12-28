@@ -121,7 +121,7 @@ def check_page():
 
 
 def measure():
-    """Bilder pro Sekunde für kiosk/fps-test.sh: im Fenster und auf der Seite."""
+    """Mit MOSQUE_FPS=1: Bilder pro Sekunde im Fenster und auf der Seite, siehe README."""
     def done(web, result):
         page = web.evaluate_javascript_finish(result).to_double()
         clock = window.get_frame_clock()
