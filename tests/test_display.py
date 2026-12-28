@@ -183,6 +183,17 @@ class DisplayTest(unittest.TestCase):
         self.advance(clock(15, 1, 20))
         self.assertFalse(self.page.locator("#inactive-note").is_visible())
 
+    def test_lion(self):
+        self.open(clock(15, 0))
+        self.assertTrue(self.page.evaluate("document.querySelector('.lion').decode().then(() => true)"))
+        lion, ticker = (self.page.locator(name).bounding_box() for name in (".lion", ".ticker"))
+        self.assertGreater(lion["x"], 3840 * 0.8)
+        self.assertLessEqual(lion["y"] + lion["height"], ticker["y"])
+        self.page.route("**/config.json*", lambda route: route.fulfill(json={"logo": False}))
+        self.page.evaluate("document.querySelector('.lion').remove()")
+        self.page.evaluate("loadConfig()")
+        self.assertEqual(self.page.locator(".lion").count(), 0)
+
     def poster(self):
         """Nummer des gezeigten Bildes, None bei Gebetszeiten."""
         shown = self.page.locator("#poster").is_visible()

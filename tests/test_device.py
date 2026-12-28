@@ -216,6 +216,15 @@ class DeviceTest(test_server.ServerTest):
         self.reboot_and_watch()
         self.assert_only_display()
 
+        # Löwen-Logo: standardmäßig an, am Terminal abwählbar, die Wahl bleibt beim nächsten Lauf erhalten
+        logo = lambda: json.loads(self.vm.ssh("cat /opt/mosque/current/config.json"))["logo"]
+        self.assertIs(logo(), True)
+        self.vm.ssh("printf 'x\\n' > /etc/x11vnc.pass; printf '\\n\\n\\nnein\\n' | script -qec /root/neu/kiosk/install.sh /dev/null")
+        self.assertIs(logo(), False)
+        self.vm.ssh("/root/neu/kiosk/install.sh")
+        self.assertIs(logo(), False)
+        self.wait_for_display()
+
         # Von außen sind nur SSH und VNC erlaubt
         rules = self.vm.ssh("nft list table inet mosquescreen")
         self.assertIn("policy drop", rules)

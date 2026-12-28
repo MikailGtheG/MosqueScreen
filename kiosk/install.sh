@@ -75,23 +75,26 @@ ask() {
 
 # Fragt nur nach, wenn jemand am Terminal sitzt. Sonst bleiben die bisherigen Werte.
 install_client() {
-  local old="" release api client lang
+  local old="" release api client lang logo
   for old in "$ROOT/current/config.json" /opt/mosque-client/config.json "$CLIENT_DIR/config.json"; do
     [[ -f "$old" ]] && break
   done
   api="$(ask "Server-URL" "$(json "$old" apiBase)")"
   client="$(ask "Moschee (Client-ID)" "$(json "$old" clientId)")"
   lang="$(ask "Startsprache tr/de" "$(json "$old" lang)")"
+  logo=ja
+  [[ "$(json "$old" logo)" != False ]] || logo=nein
+  logo="$(ask "Löwen-Logo unten rechts zeigen ja/nein" "$logo")"
 
   release="$ROOT/releases/setup-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$release"
   cp -R "$CLIENT_DIR/." "$release/"
-  python3 - "$release" "$api" "$client" "$lang" <<'PY'
+  python3 - "$release" "$api" "$client" "$lang" "$logo" <<'PY'
 import json, sys, time
-release, api, client, lang = sys.argv[1:]
+release, api, client, lang, logo = sys.argv[1:]
 version = json.load(open(release + "/version.json", encoding="utf-8"))["version"]
 with open(release + "/config.json", "w", encoding="utf-8") as file:
-    json.dump({"apiBase": api, "clientId": client, "lang": lang, "assetVersion": f"{version}-{int(time.time())}"}, file, ensure_ascii=False, indent=2)
+    json.dump({"apiBase": api, "clientId": client, "lang": lang, "logo": not logo.strip().lower().startswith("n"), "assetVersion": f"{version}-{int(time.time())}"}, file, ensure_ascii=False, indent=2)
 PY
   chmod -R u+rwX,go+rX "$release"
   rm -f "$ROOT/restart-browser"

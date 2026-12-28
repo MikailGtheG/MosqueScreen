@@ -65,6 +65,16 @@ function renderDisplayTitles(data) {
 }
 
 
+// Löwe in der freien Ecke unten rechts. Abschalten mit "logo": false in config.json.
+function showLion() {
+  const lion = new Image();
+  lion.src = 'assets/lion.svg';
+  lion.alt = '';
+  lion.className = 'lion';
+  // Als erstes Element liegt er hinter den Feldern, eine lange Ankündigung verdeckt ihn einfach.
+  document.querySelector('.side-panel').prepend(lion);
+}
+
 async function loadConfig() {
   const params = new URLSearchParams(location.search);
   const fallback = Object.assign({}, window.MOSQUE_CONFIG || {}, window.MOSQUE_BOOT_CONFIG || {});
@@ -81,6 +91,7 @@ async function loadConfig() {
   CLIENT_ID = params.get('client') || params.get('clientId') || fileConfig.clientId || localStorage.getItem('MOSQUE_CLIENT_ID') || fallback.clientId || 'moschee-duisburg';
   const lang = (params.get('lang') || fileConfig.lang || localStorage.getItem('MOSQUE_LANG') || fallback.lang || window.MOSQUE_LANG || currentLang || 'tr').toLowerCase();
   currentLang = ['de', 'tr'].includes(lang) ? lang : 'tr';
+  if (fallback.logo !== false) showLion();
   localStorage.setItem('MOSQUE_API_BASE', API_BASE);
   localStorage.setItem('MOSQUE_CLIENT_ID', CLIENT_ID);
   localStorage.setItem('MOSQUE_LANG', currentLang);

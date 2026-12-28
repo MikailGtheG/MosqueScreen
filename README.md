@@ -115,7 +115,7 @@ Läuft auf jedem Gerät mit **Debian 13 (Trixie)** gleich: Raspberry Pi 4 und 5 
    ./kiosk/install.sh
    ```
 
-   Das Skript fragt Server-URL, Client-ID, Startsprache und ein VNC-Passwort ab.
+   Das Skript fragt Server-URL, Client-ID, Startsprache, das Löwen-Logo unten rechts (Standard: ja) und ein VNC-Passwort ab. Ein erneuter Aufruf ändert die Angaben.
 3. Neu starten.
 4. Den angezeigten Gerätecode in der Verwaltung unter *Geräte* vergleichen und das Gerät bestätigen. Erst danach nimmt es am Fernupdate teil.
 
