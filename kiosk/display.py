@@ -13,10 +13,11 @@ import urllib.request
 from pathlib import Path
 
 FULL_HD = "1920x1080"
+CONFIG = Path("/opt/mosque/current/config.json")
 
 
-def screen_modes(listing):
-    """Argumente für xrandr: höchstens Full HD, denn in 4K ruckelt der Lauftext auf dem Raspberry Pi."""
+def screen_modes(listing, full):
+    """Argumente für xrandr: höchstens Full HD, mit "resolution": "4k" in config.json die volle Auflösung."""
     outputs, name = {}, None
     for line in listing.splitlines():
         words = line.split()
@@ -30,7 +31,7 @@ def screen_modes(listing):
         arguments += ["--output", name]
         if modes is None:
             arguments.append("--off")
-        elif FULL_HD in modes and int(modes[0].split("x")[0]) > 1920:
+        elif not full and FULL_HD in modes and int(modes[0].split("x")[0]) > 1920:
             arguments += ["--mode", FULL_HD]
         else:
             arguments.append("--auto")
@@ -39,7 +40,11 @@ def screen_modes(listing):
 
 def set_resolution():
     listing = subprocess.run(["xrandr"], capture_output=True, text=True, check=False).stdout
-    subprocess.run(["xrandr", *screen_modes(listing)], check=False)
+    try:
+        full = json.loads(CONFIG.read_text(encoding="utf-8")).get("resolution") == "4k"
+    except (OSError, ValueError):
+        full = False
+    subprocess.run(["xrandr", *screen_modes(listing, full)], check=False)
 
 
 # Vor dem Laden von GTK, denn schon dabei liest es die Größe des Bildschirms ein.

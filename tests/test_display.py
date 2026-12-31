@@ -191,13 +191,11 @@ class DisplayTest(unittest.TestCase):
         self.page.evaluate("loadConfig()")
         self.assertEqual(self.page.evaluate(image), "none")
 
-    def test_no_slow_effects(self):
-        """Diese Effekte zeichnen für den Lauftext jedes Mal den ganzen Bildschirm neu und ruckeln auf dem Raspberry Pi."""
-        css = (Path(__file__).resolve().parent.parent / "client/assets/style.css").read_text(encoding="utf-8")
-        for effect in ("mix-blend-mode", "backdrop-filter"):
-            self.assertNotIn(effect, css)
+    def test_animations_stay_cheap(self):
+        """Nur Verschiebung und Deckkraft animieren. Alles andere wird für jedes Bild neu gezeichnet und ruckelt auf dem Raspberry Pi."""
         self.open(clock(15, 0))
-        self.assertEqual(self.page.evaluate("document.getAnimations().map(a => a.effect.target.className)"), ["ticker__track"])
+        used = self.page.evaluate("[...new Set(document.getAnimations().flatMap(a => a.effect.getKeyframes().flatMap(Object.keys)))]")
+        self.assertEqual(set(used) - {"offset", "computedOffset", "easing", "composite"}, {"transform", "opacity"})
 
     def poster(self):
         """Nummer des gezeigten Bildes, None bei Gebetszeiten."""

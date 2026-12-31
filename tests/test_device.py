@@ -159,13 +159,13 @@ class DeviceTest(test_server.ServerTest):
                 break
             time.sleep(2)
         self.vm.screen("fehler")
-        raise AssertionError("Keine Anzeige\n" + self.vm.ssh("journalctl -b -u mosque-display -u mosque-web -u lightdm -n 80 --no-pager; tail -n 40 /var/lib/mosque/.local/share/xorg/Xorg.0.log /var/log/mosque-kiosk/kiosk*.log; systemctl --failed --no-pager; loginctl; ps -ef | tail -n 40", check=False))
+        raise AssertionError("Keine Anzeige\n" + self.vm.ssh("journalctl -b -t mosque-display -n 60 --no-pager; journalctl -b -u mosque-display -u mosque-web -u lightdm -n 40 --no-pager; tail -n 40 /var/lib/mosque/.local/share/xorg/Xorg.0.log /var/log/mosque-kiosk/kiosk*.log; systemctl --failed --no-pager; loginctl; ps -ef | tail -n 40", check=False))
 
     def assert_only_display(self):
         image = self.vm.screen("anzeige")
         self.assertEqual(image.size, (1920, 1080))
         # Das Fenster ist genau so groß wie der Bildschirm, sonst wäre nur ein Ausschnitt zu sehen
-        self.assertEqual(self.vm.ssh("journalctl -b -u mosque-display -o cat | grep ^Bildschirm: | tail -1"), "Bildschirm: 1920 x 1080")
+        self.assertEqual(self.vm.ssh("journalctl -b -t mosque-display -o cat | grep ^Bildschirm: | tail -1"), "Bildschirm: 1920 x 1080")
         self.assertGreater(bright_share(image), 0.5, "Der Bildschirm ist leer")
         programs = self.vm.ssh("ps -eo comm= | sort -u").split()
         for name in ("lightdm", "gdm3", "openbox", "epiphany", "gnome-shell"):
@@ -221,10 +221,14 @@ class DeviceTest(test_server.ServerTest):
         # Löwen-Logo: standardmäßig an, am Terminal abwählbar, die Wahl bleibt beim nächsten Lauf erhalten
         logo = lambda: json.loads(self.vm.ssh("cat /opt/mosque/current/config.json"))["logo"]
         self.assertIs(logo(), True)
-        self.vm.ssh("printf 'x\\n' > /etc/x11vnc.pass; printf '\\n\\n\\nnein\\n' | script -qec /root/neu/kiosk/install.sh /dev/null")
+        self.vm.ssh("printf 'x\\n' > /etc/x11vnc.pass; printf '\\n\\n\\nnein\\n4k\\n' | script -qec /root/neu/kiosk/install.sh /dev/null")
         self.assertIs(logo(), False)
+        self.wait_for_display()
+        self.assertEqual(self.vm.screen("4k").size, (3840, 2160))
+        self.assertEqual(self.vm.ssh("journalctl -b -t mosque-display -o cat | grep ^Bildschirm: | tail -1"), "Bildschirm: 3840 x 2160")
         self.vm.ssh("/root/neu/kiosk/install.sh")
         self.assertIs(logo(), False)
+        self.vm.ssh("sed -i 's/4k/1080p/' /opt/mosque/current/config.json; systemctl restart mosque-display; sleep 5")
         self.wait_for_display()
 
         # Von außen sind nur SSH und VNC erlaubt

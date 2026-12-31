@@ -16,6 +16,8 @@ TTYVHangup=yes
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal
+# Durch PAMName gehören die Meldungen zur Sitzung, nicht zum Dienst: journalctl -t mosque-display
+SyslogIdentifier=mosque-display
 RuntimeDirectory=mosque-display
 RuntimeDirectoryMode=0700
 StateDirectory=mosque-display

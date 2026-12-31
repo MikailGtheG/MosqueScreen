@@ -115,7 +115,7 @@ Läuft auf jedem Gerät mit **Debian 13 (Trixie)** gleich: Raspberry Pi 4 und 5 
    ./kiosk/install.sh
    ```
 
-   Das Skript fragt Server-URL, Client-ID, Startsprache, das Löwen-Logo unten rechts (Standard: ja) und ein VNC-Passwort ab. Ein erneuter Aufruf ändert die Angaben.
+   Das Skript fragt Server-URL, Client-ID, Startsprache, das Löwen-Logo unten rechts (Standard: ja), die Auflösung (Standard: 1080p, sonst 4k) und ein VNC-Passwort ab. Ein erneuter Aufruf ändert die Angaben.
 3. Neu starten.
 4. Den angezeigten Gerätecode in der Verwaltung unter *Geräte* vergleichen und das Gerät bestätigen. Erst danach nimmt es am Fernupdate teil.
 
@@ -193,7 +193,7 @@ sudo bash kiosk/install.sh vnc --lan   # direkt über ADRESSE:5900
 
 ```bash
 sudo bash kiosk/install.sh status
-sudo journalctl -b -u mosque-display
+sudo journalctl -b -t mosque-display
 ```
 
 Ruckelt die Anzeige, schreibt sie die Bilder pro Sekunde bis zum nächsten Neustart des Geräts ins Protokoll:

@@ -160,7 +160,8 @@ finish() {
   trap - EXIT
   set +e
   if [[ "$code" -ne 0 && -n "$BACKUP" ]]; then
-    journalctl -u mosque-display -u mosque-web -n 40 --no-pager
+    journalctl -b -t mosque-display -n 40 --no-pager
+    journalctl -b -u mosque-display -u mosque-web -n 20 --no-pager
     restore
     echo -e "\033[1;31m[FEHLER]\033[0m Das Update hat nicht geklappt. Die vorherige Version ist wiederhergestellt."
     echo "         Protokoll: ${LOG}"

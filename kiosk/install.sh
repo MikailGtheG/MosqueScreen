@@ -75,7 +75,7 @@ ask() {
 
 # Fragt nur nach, wenn jemand am Terminal sitzt. Sonst bleiben die bisherigen Werte.
 install_client() {
-  local old="" release api client lang logo
+  local old="" release api client lang logo resolution
   for old in "$ROOT/current/config.json" /opt/mosque-client/config.json "$CLIENT_DIR/config.json"; do
     [[ -f "$old" ]] && break
   done
@@ -85,16 +85,21 @@ install_client() {
   logo=ja
   [[ "$(json "$old" logo)" != False ]] || logo=nein
   logo="$(ask "Löwen-Logo unten rechts zeigen ja/nein" "$logo")"
+  resolution="$(json "$old" resolution)"
+  resolution="$(ask "Auflösung 1080p/4k" "${resolution:-1080p}")"
+  if [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$api/version/$client" 2>/dev/null)" == 404 ]]; then
+    warn "Der Server kennt die Client-ID '${client}' nicht. Sie steht in der Verwaltung bei der Moschee. Zum Ändern das Skript noch einmal starten."
+  fi
 
   release="$ROOT/releases/setup-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$release"
   cp -R "$CLIENT_DIR/." "$release/"
-  python3 - "$release" "$api" "$client" "$lang" "$logo" <<'PY'
+  python3 - "$release" "$api" "$client" "$lang" "$logo" "$resolution" <<'PY'
 import json, sys, time
-release, api, client, lang, logo = sys.argv[1:]
+release, api, client, lang, logo, resolution = sys.argv[1:]
 version = json.load(open(release + "/version.json", encoding="utf-8"))["version"]
 with open(release + "/config.json", "w", encoding="utf-8") as file:
-    json.dump({"apiBase": api, "clientId": client, "lang": lang, "logo": not logo.strip().lower().startswith("n"), "assetVersion": f"{version}-{int(time.time())}"}, file, ensure_ascii=False, indent=2)
+    json.dump({"apiBase": api, "clientId": client, "lang": lang, "logo": not logo.strip().lower().startswith("n"), "resolution": "4k" if resolution.strip().lower().startswith("4") else "1080p", "assetVersion": f"{version}-{int(time.time())}"}, file, ensure_ascii=False, indent=2)
 PY
   chmod -R u+rwX,go+rX "$release"
   rm -f "$ROOT/restart-browser"

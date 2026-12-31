@@ -304,10 +304,11 @@ function renderNextPrayer(next) {
 }
 
 function renderCountdown(diffMs) {
-  const el = $('next-countdown');
-  if (diffMs <= 0) { el.textContent = currentLang === 'de' ? 'Gebetszeit' : 'Vakit geldi'; return; }
   const sec = Math.floor(diffMs / 1000);
-  el.textContent = `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`;
+  const text = diffMs <= 0 ? (currentLang === 'de' ? 'Gebetszeit' : 'Vakit geldi')
+    : `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`;
+  $('next-countdown').textContent = text;
+  $('next-countdown').dataset.text = text; // für das Leuchten dahinter
 }
 
 function renderWeather(weather) {
